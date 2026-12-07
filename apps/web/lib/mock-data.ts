@@ -450,35 +450,35 @@ export const mockPaymentChannels: PaymentChannelItem[] = [
 // ============================================================
 
 export const mockSiteConfig: SiteConfig = {
-  site_name: "Orion Key",
+  site_name: "AI Recharge",
   site_slogan: "Unlock Your AI Potential",
   site_description: "ChatGPT / Claude / Midjourney 等 AI 账号与密钥，自动发货，安全可靠",
   announcement: "欢迎选购，付款后自动发卡。",
   announcement_enabled: false,
   popup_content: "春节特惠活动：全场商品 9 折优惠！",
   popup_enabled: false,
-  contact_email: "support@orionkey.com",
-  contact_telegram: "@orionkey",
-  contact_telegram_group: "https://t.me/+P3w53nfrAhpkMjFh",
+  contact_email: "",
+  contact_telegram: "",
+  contact_telegram_group: "",
   maintenance_enabled: false,
-  footer_text: "Orion Key - 自动发卡平台",
-  github_url: "https://github.com/orion-key/orion-key",
+  footer_text: "AI Recharge - 自动发卡平台",
+  github_url: "",
 }
 
 export const mockSiteConfigKVs: SiteConfigKV[] = [
-  { config_key: "site_name", config_value: "Orion Key", config_group: "basic" },
+  { config_key: "site_name", config_value: "AI Recharge", config_group: "basic" },
   { config_key: "site_slogan", config_value: "Unlock Your AI Potential", config_group: "basic" },
   { config_key: "site_description", config_value: "ChatGPT / Claude / Midjourney 等 AI 账号与密钥，自动发货，安全可靠", config_group: "basic" },
   { config_key: "announcement_enabled", config_value: "false", config_group: "announcement" },
   { config_key: "announcement", config_value: "欢迎选购，付款后自动发卡。", config_group: "announcement" },
   { config_key: "popup_enabled", config_value: "false", config_group: "popup" },
   { config_key: "popup_content", config_value: "春节特惠活动：全场商品 9 折优惠！", config_group: "popup" },
-  { config_key: "contact_email", config_value: "support@orionkey.com", config_group: "contact" },
-  { config_key: "contact_telegram", config_value: "@orionkey", config_group: "contact" },
-  { config_key: "contact_telegram_group", config_value: "https://t.me/+P3w53nfrAhpkMjFh", config_group: "contact" },
+  { config_key: "contact_email", config_value: "", config_group: "contact" },
+  { config_key: "contact_telegram", config_value: "", config_group: "contact" },
+  { config_key: "contact_telegram_group", config_value: "", config_group: "contact" },
   { config_key: "maintenance_enabled", config_value: "false", config_group: "maintenance" },
-  { config_key: "footer_text", config_value: "Orion Key - 自动发卡平台", config_group: "basic" },
-  { config_key: "github_url", config_value: "https://github.com/orion-key/orion-key", config_group: "basic" },
+  { config_key: "footer_text", config_value: "AI Recharge - 自动发卡平台", config_group: "basic" },
+  { config_key: "github_url", config_value: "", config_group: "basic" },
 ]
 
 // ============================================================
@@ -529,7 +529,7 @@ export const mockUser: UserProfile = {
 export const mockAdminUser: UserProfile = {
   id: uuid(901),
   username: "admin",
-  email: "admin@orionkey.com",
+  email: "admin@airecharge.invalid",
   role: "ADMIN",
   created_at: "2025-01-01T00:00:00Z",
 }

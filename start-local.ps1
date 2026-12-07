@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $local = Join-Path $root '.local'
 $config = Get-Content (Join-Path $local 'runtime-config.json') -Raw | ConvertFrom-Json
+if (!$config.dbName -or !$config.dbUsername) { throw 'Set dbName and dbUsername in .local/runtime-config.json to the existing PostgreSQL database and role.' }
 $pgBin = Join-Path $local 'tools\pgsql\bin'
 $pgData = Join-Path $local 'postgres-data'
 
@@ -24,8 +25,8 @@ if (Test-Path $apiRecord) {
 }
 if (!$apiRunning) {
     if (Get-NetTCPConnection -State Listen -LocalPort 8103 -ErrorAction SilentlyContinue) { throw 'Port 8103 is occupied.' }
-    $env:DB_URL = 'jdbc:postgresql://127.0.0.1:5543/orion_key_local'
-    $env:DB_USERNAME = 'orion_app'
+    $env:DB_URL = "jdbc:postgresql://127.0.0.1:5543/$($config.dbName)"
+    $env:DB_USERNAME = $config.dbUsername
     $env:DB_PASSWORD = $config.dbPassword
     $env:JWT_SECRET = $config.jwtSecret
     $env:PASSWORD_PLAIN = 'false'
@@ -35,8 +36,8 @@ if (!$apiRunning) {
     $env:SERVER_PORT = '8103'
     $env:CORS_ALLOWED_ORIGINS = 'http://127.0.0.1:3103,http://localhost:3103'
     $env:UPLOAD_PATH = Join-Path $local 'uploads'
-    $env:LOGGING_LEVEL_COM_ORIONKEY = 'INFO'
-    $jar = Join-Path $root 'apps\api\target\orion-key-1.0.0-SNAPSHOT.jar'
+    $env:LOGGING_LEVEL_COM_AIRECHARGE = 'INFO'
+    $jar = Join-Path $root 'apps\api\target\airecharge-1.0.0-SNAPSHOT.jar'
     $java = Join-Path $local 'tools\jdk-22.0.2+9\bin\java.exe'
     if (!(Test-Path $jar)) { throw 'Backend JAR is missing. See .local/maven-package.log.' }
     $api = Start-Process -FilePath $java -ArgumentList @('-Xms128m','-Xmx512m','-Dfile.encoding=UTF-8','-jar',('"'+$jar+'"')) -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $local 'api.stdout.log') -RedirectStandardError (Join-Path $local 'api.stderr.log')

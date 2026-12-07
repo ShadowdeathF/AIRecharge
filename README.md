@@ -1,6 +1,6 @@
 # AIRecharge
 
-基于 Orion Key 二次开发的数字商品商城，前后端在同一仓库管理。
+AI Recharge 数字商品商城，前后端在同一仓库管理。
 
 ## 项目结构
 
@@ -37,6 +37,8 @@ pnpm dev:web
 
 本机已有 `start-local.cmd` / `stop-local.cmd` 辅助脚本，依赖本机 `.local` 内的运行环境。`.local`、数据库、上传文件、登录信息和构建产物不进入 Git，新克隆环境使用上面的标准开发方式。
 
+本地启动脚本从 `.local/runtime-config.json` 的 `dbName` 和 `dbUsername` 读取现有 PostgreSQL 数据库名和数据库账号。启动 API 需提供 `JWT_SECRET`，更新已有实例时沿用原密钥。邮件中的订单查询链接使用 `MAIL_SITE_URL` 指定的商城地址。
+
 ### 模拟支付测试
 
 后端环境变量 `PAYMENT_MOCK_ENABLED=true` 开启测试支付，本机 `start-local.ps1` 已启用。默认配置与生产环境模板为关闭。
@@ -50,10 +52,12 @@ pnpm dev:web
 ```powershell
 mvn -B -ntp -f apps/api/pom.xml -Dspring.mail.host=127.0.0.1 -Dspring.mail.username=ci@example.invalid -Dmail.enabled=false package
 pnpm build:web
-pnpm --filter @orion-key/web exec tsc --noEmit
+pnpm --filter @airecharge/web exec tsc --noEmit
 ```
 
 `verify.yml` 在 push main / Pull Request 时执行前后端验证，不部署网站。原有镜像工作流仅在版本标签或手动触发时运行；服务器发布需要另行配置并明确触发。
+
+镜像工作流默认使用 `/opt/airecharge`。已有 Compose 实例可通过 GitHub 仓库变量 `DEPLOY_DIR` 指向现有部署目录，复用原有环境配置和上传目录。
 
 ## Git 管理
 
@@ -63,4 +67,4 @@ pnpm --filter @orion-key/web exec tsc --noEmit
 
 ## 开源来源
 
-基于 [RivenLau/orion-key](https://github.com/RivenLau/orion-key)，基线提交 `217ed2e`。保留原项目 MIT 许可证，见 [LICENSE](LICENSE)。Inter 字体使用 SIL Open Font License，见 `apps/web/public/fonts/Inter-LICENSE.txt`。上游演示截图与赞助宣传素材不纳入二开仓库版本管理。
+本项目沿用 MIT 授权的上游代码，基线提交 `217ed2e`。保留原项目 MIT 许可证，见 [LICENSE](LICENSE)。Inter 字体使用 SIL Open Font License，见 `apps/web/public/fonts/Inter-LICENSE.txt`。上游演示截图与赞助宣传素材不纳入二开仓库版本管理。

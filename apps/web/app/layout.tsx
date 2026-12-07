@@ -5,6 +5,7 @@ import { Toaster } from "sonner"
 import { AppProviders } from "@/lib/context"
 import { getSiteConfig } from "@/services/api-server"
 import { getSiteColor } from "@/lib/appearance"
+import { SITE_BRAND } from "@/lib/brand"
 import { ThemeScript } from "./theme-script"
 import { DynamicFavicon } from "@/components/dynamic-favicon"
 import { RouteFrame } from "@/components/layout/page-transition"
@@ -13,22 +14,26 @@ import "./glass.css"
 
 const inter = localFont({ src: "../public/fonts/InterVariable.woff2", variable: "--font-inter", weight: "100 900", display: "swap" })
 
-export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000"),
-  title: {
-    template: "%s | Orion Key",
-    default: "Orion Key - Auto Card Delivery",
-  },
-  description: "Automated virtual goods card delivery platform",
-  robots: { index: true, follow: true },
-  openGraph: {
-    type: "website",
-    locale: "zh_CN",
-    siteName: "Orion Key",
-  },
-  twitter: {
-    card: "summary_large_image",
-  },
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await getSiteConfig().catch(() => null)
+  const siteName = config?.site_name || SITE_BRAND
+  return {
+    metadataBase: new URL(process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000"),
+    title: {
+      template: `%s | ${siteName}`,
+      default: siteName,
+    },
+    description: "Automated virtual goods card delivery platform",
+    robots: { index: true, follow: true },
+    openGraph: {
+      type: "website",
+      locale: "zh_CN",
+      siteName,
+    },
+    twitter: {
+      card: "summary_large_image",
+    },
+  }
 }
 
 export default async function RootLayout({

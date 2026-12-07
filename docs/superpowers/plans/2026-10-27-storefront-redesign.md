@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在现有 Orion Key 商城中实现用户选定的第三套布局，并支持电脑、手机和主题切换。
+**Goal:** 在现有 AI Recharge 商城中实现用户选定的第三套布局，并支持电脑、手机和主题切换。
 
 **Architecture:** 直接修改现有 Next.js 商城页面与共享组件，保留真实 API、商品、库存、规格、价格及购物流程。已有后台业务与此前 USDT、积分删除改动保持不变。沿用当前图标库和主题上下文。
 

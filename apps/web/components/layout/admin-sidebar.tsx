@@ -4,6 +4,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Box, LayoutDashboard, ShoppingCart, Package, KeyRound, Users, Palette, CreditCard, Settings, ShieldCheck, ScrollText, FolderTree, ChevronLeft, X, LogOut, ExternalLink, ChartNoAxesCombined } from "lucide-react"
 import { useAuth, useLocale, useSiteConfig } from "@/lib/context"
+import { SITE_BRAND } from "@/lib/brand"
 import { cn } from "@/lib/utils"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { containDialogFocus, lockPageScroll } from "@/lib/dialog-focus"
@@ -52,8 +53,8 @@ export function AdminSidebar({ collapsed, mobileOpen, onCollapse, onClose }: { c
   return <>
     {mobileOpen && <button type="button" className="admin-nav-backdrop" onClick={onClose} aria-label={zh ? "关闭导航" : "Close navigation"} />}
     <aside ref={sidebar} id="admin-navigation" role={isMobile && mobileOpen ? "dialog" : undefined} aria-modal={isMobile && mobileOpen ? true : undefined} aria-label={zh ? "后台导航" : "Admin navigation"} tabIndex={-1} inert={isMobile && !mobileOpen} className={cn("admin-sidebar", collapsed && "is-collapsed", mobileOpen && "is-mobile-open")}>
-      <div className="admin-brand-row"><Link href="/" className="admin-brand" title={config?.site_name || "AI Recharge"}>
-        {config?.logo_url ? <img src={config.logo_url} alt="" /> : <Box size={27} strokeWidth={1.8} />}<span>{config?.site_name || "AI Recharge"}</span>
+      <div className="admin-brand-row"><Link href="/" className="admin-brand" title={config?.site_name || SITE_BRAND}>
+        {config?.logo_url ? <img src={config.logo_url} alt="" /> : <Box size={27} strokeWidth={1.8} />}<span>{config?.site_name || SITE_BRAND}</span>
       </Link><button type="button" className="admin-sidebar-close" aria-label={zh ? "关闭导航" : "Close navigation"} onClick={onClose}><X size={19} /></button></div>
       <nav className="admin-nav" aria-label={zh ? "后台导航" : "Admin navigation"}>
         {ADMIN_LINKS.map((link,i) => <Link key={link.href} href={link.href} onClick={onClose} title={zh ? link.zh : link.en} aria-current={pathname === link.href ? "page" : undefined} className={cn(pathname === link.href && "active", i === 6 && "admin-nav-section")}><link.icon size={18} strokeWidth={1.7} /><span>{zh ? link.zh : link.en}</span></Link>)}

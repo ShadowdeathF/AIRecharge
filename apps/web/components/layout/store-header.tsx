@@ -1,4 +1,5 @@
 "use client"
+import { SITE_BRAND } from "@/lib/brand"
 import { useEffect, useId, useRef, useState } from "react"
 import { LayoutGroup, motion } from "motion/react"
 import Link from "next/link"
@@ -39,10 +40,11 @@ export function StoreHeader({ siteName }: { siteName: string }) {
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape) }
   }, [menu])
   useEffect(() => { setMenu(null) }, [pathname])
+  const brand = siteName || config?.site_name || SITE_BRAND
   return <LayoutGroup id={surfaceGroup}><header className="store-header"><div className="store-header-inner">
-    <Link href="/" className="store-brand" aria-label={siteName || "Orion Key"}>
+    <Link href="/" className="store-brand" aria-label={brand}>
       {config?.logo_url ? <img src={config.logo_url} alt="" className="h-7 w-7 object-contain" /> : <Box className="h-7 w-7 text-primary" strokeWidth={1.8} />}
-      <span>{siteName || config?.site_name || "Orion Key"}</span>
+      <span>{brand}</span>
     </Link>
     <nav className="store-desktop-nav" aria-label={zh ? "主导航" : "Main navigation"}>
       <Link href="/" className={cn(pathname === "/" && "active")} aria-current={pathname === "/" ? "page" : undefined}>{zh ? "商城" : "Store"}</Link>

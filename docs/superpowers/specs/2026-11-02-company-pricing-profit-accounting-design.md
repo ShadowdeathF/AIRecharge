@@ -13,7 +13,7 @@
 
 当前代码核实：
 
-- 实际商城仓库是 `D:\projectcode\Orion-Key`，起点提交 `62e3d2c`；不是同名 GitHub 仓库对应的本地 `AIRecharge` 工作台。
+- 实际商城仓库为 `ShadowdeathF/AIRecharge`，起点提交 `62e3d2c`。
 - 对账表当前只有付款时间、订单、渠道、订单金额和状态。`WorkbenchQueryRepository` 汇总 `Order.actualAmount`；没有成本、企业报价、利润或渠道结算到账字段。
 - 对账菜单实际跳转到 `/admin/dashboard#workbench-ledger`。现有 `/admin/risk` 管理订单安全风控。
 - 直购、购物车下单分别调用零售/阶梯批发价格计算；首页商品来自匿名服务端请求。企业价格必须同时接通商品展示、购物车和服务端订单计算。

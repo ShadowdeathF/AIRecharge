@@ -1,5 +1,5 @@
 -- ============================================================
--- Orion Key 初始化数据
+-- AI Recharge 初始化数据
 -- 首次部署时手动执行一次: psql -U <user> -d <db> -f data.sql
 -- 所有 INSERT 均带 WHERE NOT EXISTS，可安全重复执行
 -- ============================================================
@@ -10,7 +10,7 @@
 --    则需将下方 password_hash 改为明文 'admin123'
 -- ────────────────────────────────────────
 INSERT INTO users (id, username, email, password_hash, role, points, is_deleted, failed_login_attempts, lock_until, created_at, updated_at)
-SELECT gen_random_uuid(), 'admin', 'admin@orionkey.com',
+SELECT gen_random_uuid(), 'admin', 'admin@airecharge.invalid',
        '123456#',
        'ADMIN', 0, 0, 0, NULL, NOW(), NOW()
 WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = 'admin');
@@ -21,7 +21,7 @@ WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = 'admin');
 
 -- 站点名称，显示在页面标题和 Header
 INSERT INTO site_configs (id, config_key, config_value, config_group, created_at, updated_at)
-SELECT gen_random_uuid(), 'site_name', 'Orion Key', 'site', NOW(), NOW()
+SELECT gen_random_uuid(), 'site_name', 'AI Recharge', 'site', NOW(), NOW()
 WHERE NOT EXISTS (SELECT 1 FROM site_configs WHERE config_key = 'site_name');
 
 -- 站点标语，显示在首页 Hero 区域
@@ -36,11 +36,11 @@ WHERE NOT EXISTS (SELECT 1 FROM site_configs WHERE config_key = 'site_descriptio
 
 -- 页脚（留空则不显示）
 INSERT INTO site_configs (id, config_key, config_value, config_group, created_at, updated_at)
-SELECT gen_random_uuid(), 'footer_text', '由开源 Orion Key 提供服务', 'site', NOW(), NOW()
+SELECT gen_random_uuid(), 'footer_text', 'AI Recharge', 'site', NOW(), NOW()
     WHERE NOT EXISTS (SELECT 1 FROM site_configs WHERE config_key = 'footer_text');
 
 INSERT INTO site_configs (id, config_key, config_value, config_group, created_at, updated_at)
-SELECT gen_random_uuid(), 'github_url', 'https://github.com/RivenLau/orion-key', 'site', NOW(), NOW()
+SELECT gen_random_uuid(), 'github_url', '', 'site', NOW(), NOW()
     WHERE NOT EXISTS (SELECT 1 FROM site_configs WHERE config_key = 'github_url');
 
 -- 维护模式开关，开启后非管理员请求返回 503 (true/false)

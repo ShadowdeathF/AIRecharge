@@ -20,4 +20,4 @@ if ($LASTEXITCODE -eq 0) {
     & $pgCtl -D $pgData status *> $null
     if ($LASTEXITCODE -ne 3) { throw 'PostgreSQL did not stop. Check .local/pg-stop.stderr.log.' }
 }
-Write-Host 'Orion Key local services stopped.'
+Write-Host 'AI Recharge local services stopped.'

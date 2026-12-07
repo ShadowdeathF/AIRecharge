@@ -4,7 +4,7 @@
 
 **Goal:** Deliver enterprise online/offline pricing, purchase-backed inventory costs, a reconciled trade ledger, profit settlements and quarterly dividends.
 
-**Architecture:** Reuse Spring Boot/JPA and Next.js. Introduce a bounded `com.orionkey.finance` module for procurement, companies and financial records; integrate pricing at existing product/cart/order boundaries and cost attribution at delivery. Immutable settlement JSON documents preserve calculation inputs; typed JPA records store stock allocations, financial postings, cash movements and audit history.
+**Architecture:** Reuse Spring Boot/JPA and Next.js. Introduce a bounded `com.airecharge.finance` module for procurement, companies and financial records; integrate pricing at existing product/cart/order boundaries and cost attribution at delivery. Immutable settlement JSON documents preserve calculation inputs; typed JPA records store stock allocations, financial postings, cash movements and audit history.
 
 **Tech Stack:** Java 22, Spring Boot 3.4.1, JPA, PostgreSQL; existing Next.js/React/TypeScript UI and H2 integration tests. No additional dependencies.
 
@@ -30,7 +30,7 @@
 
 ## Task 1: Procurement and financial calculation core
 
-**Files:** Create `apps/api/src/main/java/com/orionkey/finance/ProfitMath.java`, `ProcurementMath.java`; tests `finance/ProfitMathTests.java`, `ProcurementMathTests.java`.
+**Files:** Create `apps/api/src/main/java/com/airecharge/finance/ProfitMath.java`, `ProcurementMath.java`; tests `finance/ProfitMathTests.java`, `ProcurementMathTests.java`.
 
 **Interfaces:** `ProfitMath.calculate(List<ProfitLine>, Map<String,UUID>) -> Distribution` returns raw and rounded person shares, operating base/tail and no-referrer dividend reserve. `ProfitMath.weighted(BigDecimal, List<Weight>) -> Map<UUID,BigDecimal>` allocates exact cents. `ProcurementMath.issueCost(totalCost,totalQuantity,previouslyIssued,quantity) -> BigDecimal` uses cumulative rounding so allocated costs sum to the receipt total.
 

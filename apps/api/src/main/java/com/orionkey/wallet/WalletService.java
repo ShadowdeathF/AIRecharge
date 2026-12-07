@@ -26,15 +26,23 @@ public class WalletService {
     private final FinanceSupport finance;
 
     // The user row exists even for pre-upgrade users who have not opened their wallet yet.
-    User lockOwner(UUID userId) {
+    private User lockUser(UUID userId) {
         if (userId == null) throw bad("请先登录账户");
-        return users.lockWalletOwner(userId)
-                .filter(u -> u.getIsDeleted() == 0)
-                .orElseThrow(() -> bad("账户不可用"));
+        return users.lockWalletOwner(userId).orElseThrow(() -> bad("账户不存在"));
+    }
+
+    public User lockActiveUser(UUID userId) {
+        var user = lockUser(userId);
+        if (user.getIsDeleted() != 0) throw bad("账户已停用");
+        return user;
     }
 
     public UserWallet account(UUID userId) {
-        lockOwner(userId);
+        lockActiveUser(userId);
+        return walletAfterUserLock(userId);
+    }
+
+    private UserWallet walletAfterUserLock(UUID userId) {
         return wallets.findById(userId)
                 .orElseGet(
                         () -> {
@@ -68,7 +76,11 @@ public class WalletService {
                 || delta.signum() == 0
                 || delta.abs().compareTo(new BigDecimal("999999999999.99")) > 0
                 || delta.scale() > 2) throw bad("流水金额无效");
-        var wallet = account(userId);
+        // Disabling login blocks new spending, but an existing verified payment or refund is still
+        // owed.
+        if ("RECHARGE".equals(type) || "REFUND".equals(type)) lockUser(userId);
+        else lockActiveUser(userId);
+        var wallet = walletAfterUserLock(userId);
         var previous =
                 ledger.findByUserIdAndTransactionTypeAndBusinessOrderId(userId, type, business);
         if (previous.isPresent()) {
@@ -148,7 +160,13 @@ public class WalletService {
     }
 
     public PageResult<UserWallet> accounts(UUID userId, int page, int size) {
-        if (userId != null) return PageResult.of(List.of(account(userId)), page, size, 1);
+        if (userId != null) {
+            page(page, size);
+            lockUser(
+                    userId); // Administrators can reconcile the balance after a user's login is
+                             // disabled.
+            return PageResult.of(List.of(walletAfterUserLock(userId)), page, size, 1);
+        }
         var rows = wallets.findAll(page(page, size).withSort(Sort.by("userId")));
         return PageResult.of(rows, rows.getContent());
     }

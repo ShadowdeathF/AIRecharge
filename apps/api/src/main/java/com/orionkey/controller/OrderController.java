@@ -44,6 +44,14 @@ public class OrderController {
                 request, RequestContext.getUserId(), httpRequest.getRemoteAddr(), sessionToken));
     }
 
+    @PostMapping("/checkout-receipt")
+    public ApiResponse<?> checkoutReceipt(@RequestBody Map<String,String> request,
+            @RequestHeader(value="X-Session-Token",required=false) String sessionToken) {
+        UUID id=orderService.findCheckoutReceipt(request.get("idempotency_key"),request.get("order_type"),
+                request.get("payment_method"),RequestContext.getUserId(),sessionToken);
+        return ApiResponse.success(Map.of("order_id",id));
+    }
+
     @GetMapping("/{id}/status")
     public ApiResponse<?> getOrderStatus(@PathVariable UUID id) {
         access.require(id);

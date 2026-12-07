@@ -16,6 +16,14 @@ public interface CartItemRepository extends JpaRepository<CartItem, UUID> {
 
     List<CartItem> findBySessionToken(String sessionToken);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from CartItem c where c.userId=:owner order by c.id")
+    List<CartItem> lockUserCart(@Param("owner") UUID owner);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from CartItem c where c.userId is null and c.sessionToken=:session order by c.id")
+    List<CartItem> lockGuestCart(@Param("session") String session);
+
     /**
      * 查找用户购物车中的指定商品+规格。specId 可能为 null，
      * 派生查询会生成 `= NULL`（永假），必须手写 IS NULL 处理。

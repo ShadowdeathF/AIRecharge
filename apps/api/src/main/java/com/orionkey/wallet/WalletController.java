@@ -26,6 +26,7 @@ public class WalletController {
 
     @GetMapping("/config")
     public ApiResponse<?> config() {
+        wallets.lockActiveUser(owner());
         return ApiResponse.success(settings.current());
     }
 
@@ -39,14 +40,16 @@ public class WalletController {
     public ApiResponse<?> orders(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int size) {
-        return ApiResponse.success(recharges.list(owner(), page, size));
+        UUID id = wallets.lockActiveUser(owner()).getId();
+        return ApiResponse.success(recharges.list(id, page, size));
     }
 
     @GetMapping("/transactions")
     public ApiResponse<?> transactions(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int size) {
-        return ApiResponse.success(wallets.transactions(owner(), page, size));
+        UUID id = wallets.lockActiveUser(owner()).getId();
+        return ApiResponse.success(wallets.transactions(id, page, size));
     }
 
     static UUID owner() {

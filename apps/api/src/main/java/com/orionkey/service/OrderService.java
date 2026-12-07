@@ -9,6 +9,8 @@ public interface OrderService {
 
     Map<String, Object> createCartOrder(Map<String, Object> request, UUID userId, String clientIp, String sessionToken);
 
+    UUID findCheckoutReceipt(String key, String orderType, String paymentMethod, UUID userId, String sessionToken);
+
     Map<String, Object> getOrderStatus(UUID orderId);
 
     Map<String, Object> refreshOrderStatus(UUID orderId);

@@ -54,7 +54,7 @@ public class WalletRechargeService {
     }
 
     private UUID prepare(UUID owner, Input input, String ip) {
-        var user = wallets.lockOwner(owner);
+        var user = wallets.lockActiveUser(owner);
         String key =
                 "recharge/"
                         + owner
@@ -91,6 +91,7 @@ public class WalletRechargeService {
         order.setActualAmount(order.getTotalAmount());
         order.setClientIp(ip);
         order.setExpiresAt(LocalDateTime.now().plusMinutes(configInt("order_expire_minutes", 15)));
+        payments.captureChannel(order);
         orders.save(order);
         var top = new WalletRechargeOrder();
         top.setOrderId(order.getId());

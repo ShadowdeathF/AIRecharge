@@ -18,6 +18,10 @@
 | 暂停账户 | 禁止发起新充值或余额消费。已创建充值订单的有效付款可继续入账。 |
 | 商品退款 | 仅余额支付可以在本站原路退款。系统锁定原订单、校验已扣款流水及履约状态，并一次退回整单。退款条件见下节。外部渠道退款按已核实的渠道能力另行办理。 |
 
+商品和购物车的外部支付请求均需携带稳定的 `idempotency_key`。游客应在首次请求前保存并发送 `X-Session-Token`。同一次结账的重试应保持账号或游客会话、请求编号、金额及商品信息一致。商户订单和购物车变动在请求网关前提交。网关响应丢失时，使用原编号可以从已清空的购物车恢复已有订单。待支付订单支持再次获取支付入口，已付款、已退款或已过期的订单直接返回当前状态。报价发生变化或要重新发起购买时才使用新编号。
+
+用户停用后，系统拒绝其主动查看账户和创建消费。先前订单的可信付款回执和管理员批准的原路退款继续入账，每笔仍关联原始业务流水。
+
 同一用户的资金变动使用数据库行锁串行执行。资金流水记录业务或订单编号、变动金额、变动前后可用及冻结金额、管理员和原因。累计消费和累计退款各自按发生额累计。实际净消费可按二者差额核对。
 
 ## 退款与履约互斥
@@ -46,6 +50,7 @@
 
 | 端点 | 用途 |
 | --- | --- |
+| `POST /orders/checkout-receipt` | 按 idempotency_key、order_type（DIRECT/CART）及 payment_method 查询已有订单号；要求原账号或游客会话。响应仅含 order_id。 |
 | `GET /wallet`、`GET /wallet/config` | 本人余额及充值报价配置 |
 | `POST /wallet/recharges` | 创建或重试充值。请求包括 amount、invoice_type、invoice_info、payment_method、idempotency_key 和可选 device |
 | `GET /wallet/recharges`、`GET /wallet/transactions` | 本人充值订单与资金流水，支持 page、page_size |
@@ -61,6 +66,6 @@
 
 ## 验证
 
-在 `apps/api` 下运行 `mvn -Dtest=WalletIntegrationTests,WorkbenchIntegrationTests,MockPaymentIntegrationTests,CompanyCheckoutIntegrationTests,FinanceTradeIntegrationTests test`。按仓库测试说明提供测试邮件主机等配置。测试使用 H2、独立钱包库和模拟付款，覆盖定价快照、重复到账、并发扣款、冻结解冻、原路退款、混合购物车、旧经营报表与平台差异核对。
+在 `apps/api` 下运行 `mvn -Dtest=WalletIntegrationTests,GatewayCheckoutDurabilityTests,WorkbenchIntegrationTests,MockPaymentIntegrationTests,CompanyCheckoutIntegrationTests,FinanceTradeIntegrationTests test`。按仓库测试说明提供测试邮件主机等配置。测试使用 H2、独立钱包库和模拟付款，覆盖定价快照、重复到账、并发扣款、冻结解冻、原路退款、混合购物车、旧经营报表与平台差异核对。
 
 增量脚本已在 PostgreSQL 17.5 的 PGlite 发行版验证。以 `cc21649` 的 Hibernate PostgreSQL DDL 创建 32 张旧表，预置一名旧用户及一笔已交付商品订单，再按顺序执行四个 `20261207` 脚本两遍。核对了历史金额、手续费空值、零余额开户、新枚举值以及拒绝负余额的约束。部署前仍应使用目标 PostgreSQL 版本及脱敏备份演练升级与还原。

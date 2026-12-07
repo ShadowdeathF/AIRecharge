@@ -46,6 +46,102 @@ class WalletIntegrationTests {
     @Autowired com.orionkey.finance.FinanceTradeService financeTrades;
     @Autowired com.orionkey.finance.repository.FinanceTradeRepository tradeRows;
 
+    @Autowired com.orionkey.finance.repository.FinanceAdjustmentRepository adjustments;
+    @Autowired com.orionkey.finance.FinanceSupport snapshots;
+
+    @Test
+    void deliveredProfitUsesRecordedFeeCostAndSubsequentAuditedCorrections() {
+        UUID owner = user();
+        var day = java.time.LocalDate.of(2013, 7, 8);
+        var order = purchase(owner);
+        order.setPaymentMethod("wechat");
+        order.setPaymentFeeRate(new BigDecimal("0.010000"));
+        order.setPaymentFeeAmount(new BigDecimal("0.70"));
+        order.setPaidAt(day.atTime(8, 0));
+        order.setDeliveredAt(day.atTime(9, 0));
+        order.setStatus(OrderStatus.DELIVERED);
+        orders.save(order);
+        var trade = financeTrades.syncOrder(order.getId()).trade();
+        var line = financeTrades.items(trade).getFirst();
+        var historical =
+                new com.orionkey.finance.FinanceTradeService.TradeLine(
+                        line.key(),
+                        line.productId(),
+                        line.specId(),
+                        line.productTitle(),
+                        line.specName(),
+                        line.quantity(),
+                        line.unitPrice(),
+                        new BigDecimal("25.00"),
+                        line.quoteId());
+        trade.setItemsJson(snapshots.json(java.util.List.of(historical)));
+        trade.setCostAmount(new BigDecimal("25.00"));
+        tradeRows.save(trade);
+        var audit = new com.orionkey.finance.entity.FinanceAdjustment();
+        audit.setTradeId(trade.getId());
+        audit.setOriginId(UUID.randomUUID());
+        audit.setSequenceNumber(1);
+        audit.setIncomeDelta(new BigDecimal("-2.00"));
+        audit.setCostDelta(new BigDecimal("1.00"));
+        audit.setReason("Fixture settlement adjustment");
+        audit.setIdempotencyKey(UUID.randomUUID().toString());
+        adjustments.save(audit);
+        for (var product : java.util.Arrays.asList(null, line.productId())) {
+            var report =
+                    finance.summary(
+                            new WalletFinanceService.Filter(day, day, owner, null, product, null));
+            assertEquals(new BigDecimal("70.00"), report.get("actual_receipts"));
+            assertEquals(new BigDecimal("68.00"), report.get("sales_revenue"));
+            assertEquals(new BigDecimal("26.00"), report.get("procurement_cost"));
+            assertEquals(new BigDecimal("42.00"), report.get("gross_profit"));
+            assertEquals(new BigDecimal("41.30"), report.get("contribution_profit"));
+        }
+    }
+
+    @Autowired WalletRepository balances;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
+
+    @Test
+    void disabledUserCannotSpendButAcceptedMoneyAndRefundsStillPostOnce() {
+        UUID owner = user(), admin = user();
+        settings.save(WalletConfigService.defaults().withEnabled(true), admin);
+        wallets.adjust(
+                owner, admin, "ADJUST", new BigDecimal("100.00"), "Fixture", UUID.randomUUID());
+        var bought = purchase(owner);
+        payments.payFromWallet(bought.getId(), owner);
+        var top =
+                new WalletRechargeService.Input(
+                        new BigDecimal("40.00"),
+                        "NONE",
+                        Map.of(),
+                        "mock",
+                        UUID.randomUUID().toString(),
+                        null);
+        UUID topId =
+                (UUID)
+                        ((Map<?, ?>) recharges.create(owner, top, "127.0.0.1").get("order"))
+                                .get("id");
+        var disabled = users.findById(owner).orElseThrow();
+        disabled.setIsDeleted(1);
+        users.save(disabled);
+
+        assertThrows(BusinessException.class, () -> wallets.account(owner));
+        assertThrows(BusinessException.class, () -> recharges.create(owner, top, "127.0.0.1"));
+        var newPurchase = purchase(owner);
+        assertThrows(
+                BusinessException.class, () -> payments.payFromWallet(newPurchase.getId(), owner));
+        for (int i = 0; i < 2; i++) {
+            transactions.executeWithoutResult(
+                    tx -> payments.confirmLocked(orders.findByIdForUpdate(topId).orElseThrow()));
+            payments.refund(bought.getId(), admin, "用户停用后的售后退款");
+        }
+        var balance = balances.findById(owner).orElseThrow();
+        assertEquals(new BigDecimal("140.00"), balance.getAvailableBalance());
+        assertEquals(new BigDecimal("40.00"), balance.getTotalRecharged());
+        assertEquals(new BigDecimal("70.00"), balance.getTotalRefunded());
+        assertEquals(4, wallets.transactions(owner, 1, 20).getPagination().getTotal());
+    }
+
     UUID user() {
         User user = new User();
         user.setUsername("w" + UUID.randomUUID().toString().substring(0, 16));

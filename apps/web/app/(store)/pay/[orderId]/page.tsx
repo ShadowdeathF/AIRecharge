@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback } from "react"
 import { use } from "react"
 import Link from "next/link"
-import { useSearchParams, useRouter } from "next/navigation"
+import { paymentLink } from "@/lib/payment-link"
+import { useRouter } from "next/navigation"
 import {
   Clock,
   CheckCircle2,
@@ -33,11 +34,12 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
   const { orderId } = use(params)
   const { t } = useLocale()
   const { config } = useSiteConfig()
-  const searchParams = useSearchParams()
 
   const router = useRouter()
   const { refreshCart } = useCart()
 
+  const [wantsInvoice,setWantsInvoice] = useState(false)
+  const [orderType, setOrderType] = useState("")
   const [status, setStatus] = useState<OrderStatus>("PENDING")
   const [timeLeft, setTimeLeft] = useState(-1) // -1 = 等待服务端返回真实倒计时，避免闪屏
   const [refreshCooldown, setRefreshCooldown] = useState(0)
@@ -52,7 +54,7 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
 
   const isMobile = isMobileDevice()
 
-  const paymentMethod = searchParams.get("method") || "alipay"
+  const [paymentMethod, setPaymentMethod] = useState("")
   const paymentMethodName = getPaymentLabel(paymentMethod, t)
   const scanHint = getPaymentScanHint(paymentMethod, t)
   const brandColor = getPaymentBrandColor(paymentMethod)
@@ -61,16 +63,6 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
   const isWechatMobile = isMobile && ["wechat", "wxpay"].includes(paymentMethod.toLowerCase())
   // 初始化：获取订单状态 + QR code + H5 pay URL + 真实倒计时
   useEffect(() => {
-    const qrFromParam = searchParams.get("qr")
-    if (qrFromParam) {
-      setQrcodeUrl(qrFromParam)
-    }
-
-    const payurlFromParam = searchParams.get("payurl")
-    if (payurlFromParam) {
-      setPayUrlH5(payurlFromParam)
-    }
-
     // 检查是否已跳转过支付 App（从 sessionStorage 恢复状态）
     if (sessionStorage.getItem(`pay_redirected_${orderId}`)) {
       setHasRedirected(true)
@@ -84,8 +76,12 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
         if (result.remaining_seconds !== undefined) {
           setTimeLeft(result.remaining_seconds)
         }
-        if (!qrFromParam && result.payment_url) {
-          setQrcodeUrl(result.payment_url)
+        setPaymentMethod(result.payment_method || "")
+        setPayUrlH5(paymentLink(result.pay_url))
+        setOrderType(result.order_type || "")
+        setWantsInvoice(result.invoice_requested === true)
+        if (result.payment_url) {
+          setQrcodeUrl(paymentLink(result.payment_url))
         }
         if (result.status !== "PENDING") {
           setStatus(result.status)
@@ -95,7 +91,7 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
       }
     }
     fetchOrderInfo()
-  }, [orderId, searchParams])
+  }, [orderId])
 
   // H5 自动跳转（移动端 + 有 payUrl + PENDING 状态 + 未跳转过 + 非微信）
   // 微信 jspay 走 JSAPI（需微信浏览器），普通浏览器不能 H5 跳转，只能扫码
@@ -159,7 +155,7 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
     if (refreshCooldown > 0 || isRefreshing) return
     setIsRefreshing(true)
     try {
-      const result = await orderApi.getStatus(orderId)
+      const result = await orderApi.refreshStatus(orderId)
       if (result.status !== "PENDING") {
         setStatus(result.status)
         if (result.status === "PAID" || result.status === "DELIVERED") {
@@ -198,14 +194,15 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
       const device = detectPaymentDevice()
       const result = await orderApi.repay(orderId, device)
       // 更新支付链接
-      if (result.pay_url) setPayUrlH5(result.pay_url)
-      if (result.qrcode_url) setQrcodeUrl(result.qrcode_url)
-      else if (result.payment_url) setQrcodeUrl(result.payment_url)
+      const safePayUrl = paymentLink(result.pay_url)
+      setPayUrlH5(safePayUrl)
+      if (result.qrcode_url) setQrcodeUrl(paymentLink(result.qrcode_url))
+      else if (result.payment_url) setQrcodeUrl(paymentLink(result.payment_url))
 
-      if (isMobile && result.pay_url && !isWechatMobile) {
+      if (isMobile && safePayUrl && !isWechatMobile) {
         // 清除跳转标记，允许重新跳转（微信走 JSAPI 不能跳转，只刷新二维码）
         sessionStorage.removeItem(`pay_redirected_${orderId}`)
-        window.location.href = result.pay_url
+        window.location.href = safePayUrl
       } else {
         toast.success(t("payment.statusRefreshed"))
       }
@@ -246,17 +243,18 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
   }
 
   // Success state — 倒计时自动跳转订单查询页
+  const receipt = orderType === "WALLET_RECHARGE" ? "/my/account" : wantsInvoice ? "/my/invoices?order="+orderId : `/order/query?orderId=${orderId}`
   const [redirectCount, setRedirectCount] = useState(3)
 
   useEffect(() => {
     if (status !== "PAID" && status !== "DELIVERED") return
     if (redirectCount <= 0) {
-      router.push(`/order/query?orderId=${orderId}`)
+      router.push(receipt)
       return
     }
     const timer = setTimeout(() => setRedirectCount((prev) => prev - 1), 1000)
     return () => clearTimeout(timer)
-  }, [status, redirectCount, orderId, router])
+  }, [status, redirectCount, receipt, router])
 
   if (status === "PAID" || status === "DELIVERED") {
     return (
@@ -264,20 +262,22 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
         <div className="mb-4 rounded-full bg-emerald-100 p-4 dark:bg-emerald-900/30">
           <CheckCircle2 className="h-12 w-12 text-emerald-600 dark:text-emerald-400" />
         </div>
-        <h1 className="mb-2 text-xl font-bold text-foreground">{t("payment.success")}</h1>
+        <h1 className="mb-2 text-xl font-bold text-foreground">{orderType === "WALLET_RECHARGE" ? "账户充值成功" : "商品付款成功"}</h1>
         <p className="mb-4 text-sm text-muted-foreground">
           {t("payment.successDesc").replace("{seconds}", String(redirectCount))}
         </p>
         <p className="mb-6 text-xs text-muted-foreground/70">{t("payment.successRedirectHint")}</p>
         <Link
-          href={`/order/query?orderId=${orderId}`}
+          href={receipt}
           className="inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
         >
-          {t("payment.goQuery")}
+          {orderType === "WALLET_RECHARGE" ? "查看账户余额" : wantsInvoice ? "填写发票申请" : t("payment.goQuery")}
         </Link>
       </div>
     )
   }
+
+  if (status === "REFUNDED") return <div className="mx-auto max-w-md py-12"><h1 className="text-xl font-semibold">订单已退款</h1><Link className="text-primary" href="/my/transactions">查看资金流水</Link></div>
 
   // Expired state
   if (status === "EXPIRED") {

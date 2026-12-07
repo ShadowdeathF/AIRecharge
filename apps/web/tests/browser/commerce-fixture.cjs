@@ -18,7 +18,7 @@ function createFixture() {
     payment_state:"PAID",qualification_state:"PENDING",upstream_payment_state:"UNKNOWN",entitlement_state:"PENDING",created_at:now}
   const channel={channel_code:"mock",channel_name:"模拟支付",provider_type:"MOCK",is_enabled:true,sort_order:1}
   const provider={code:"MOCK",name:"本地模拟供应商",enabled:true,poll_seconds:10,timeout_seconds:120,concurrency:1}
-  const order={id:ids.order,order_type:"CART",status:"PAID",total_amount:80,actual_amount:80,payment_method:"wallet",paid_at:now,created_at:now}
+  const order={id:ids.order,order_type:"CART",has_recharge_tasks:true,status:"PAID",total_amount:80,actual_amount:80,payment_method:"wallet",paid_at:now,created_at:now}
   const item={id:ids.card,product_id:ids.product,product_title:"模拟月度订阅",quantity:1,unit_price:80,subtotal:80,currency:"CNY"}
   async function install(context) {
     await context.route("**/api/**",async route=>{
@@ -81,7 +81,7 @@ function createFixture() {
       }
       if (path.endsWith("/file") && path.includes("/invoices/")) return route.fulfill({contentType:"application/pdf",body:pdf})
       if (path==="/admin/invoices/export") return route.fulfill({contentType:"text/csv",body:"订单号,实开金额\r\n"+ids.order+",80\r\n"})
-      if (path==="/user/recharge-tasks" || path==="/admin/recharge/tasks") return reply([task])
+      if (path==="/user/recharge-tasks" || path==="/admin/recharge/tasks") return reply(pageOf([task]))
       if (path===`/user/recharge-tasks/${ids.task}/authorize`) {task.status="QUEUED";task.qualification_state="ELIGIBLE";return reply(task)}
       if (path===`/admin/recharge/tasks/${ids.task}/query`) {task.status="PROCESSING";task.progress=41;return reply(task)}
       if (path.endsWith("/logs")) return reply([{id:ids.tx,status:task.status,detail:"正在查询原任务",created_at:now}])

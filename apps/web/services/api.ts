@@ -279,7 +279,7 @@ export async function withMockFallback<T>(
   try {
     return await apiCall()
   } catch (err) {
-    if (err instanceof ApiError) {
+    if (err instanceof ApiError || process.env.NEXT_PUBLIC_DEMO_FALLBACK !== "true") {
       throw err // business error — let UI handle it
     }
     // Network error (TypeError) or unexpected — fallback to mock

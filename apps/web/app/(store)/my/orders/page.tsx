@@ -5,20 +5,21 @@ import Link from "next/link"
 import { Package, ExternalLink } from "lucide-react"
 import { PaymentIcon, getPaymentLabel } from "@/components/shared/payment-icon"
 import { useLocale } from "@/lib/context"
+import { AccountLinks } from "@/components/store/account-data"
 import { useRequireAuth } from "@/lib/hooks"
-import { userApi, withMockFallback } from "@/services/api"
-import { mockOrderList } from "@/lib/mock-data"
+import { userApi } from "@/services/api"
 import { OrderStatusBadge } from "@/components/shared/order-status-badge"
 import type { OrderBrief, OrderStatus } from "@/types"
 import type { TranslationKey } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
-const STATUS_FILTERS: (OrderStatus | "ALL")[] = ["ALL", "PENDING", "PAID", "DELIVERED", "EXPIRED"]
+type Filter = OrderStatus | "ALL" | "WAIT_AUTHORIZATION" | "IN_PROGRESS" | "EXCEPTION"
+const STATUS_FILTERS: (Filter)[] = ["ALL", "PENDING", "PAID", "WAIT_AUTHORIZATION","IN_PROGRESS","DELIVERED","EXCEPTION", "EXPIRED","REFUNDED"]
 
 export default function MyOrdersPage() {
   const { t } = useLocale()
   const user = useRequireAuth()
-  const [statusFilter, setStatusFilter] = useState<OrderStatus | "ALL">("ALL")
+  const [statusFilter, setStatusFilter] = useState<Filter>("ALL")
   const [orders, setOrders] = useState<OrderBrief[]>([])
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
@@ -33,10 +34,7 @@ export default function MyOrdersPage() {
       try {
         const params: { page: number; page_size: number; status?: string } = { page, page_size: pageSize }
         if (statusFilter !== "ALL") params.status = statusFilter
-        const data = await withMockFallback(
-          () => userApi.getOrders(params),
-          () => mockOrderList(params)
-        )
+        const data = await userApi.getOrders(params)
         if (!cancelled) {
           setOrders(data.list)
           setTotal(data.pagination.total)
@@ -59,10 +57,14 @@ export default function MyOrdersPage() {
     PAID: "status.PAID",
     DELIVERED: "status.DELIVERED",
     EXPIRED: "status.EXPIRED",
+    REFUNDED: "status.REFUNDED",
   }
 
-  const getFilterLabel = (s: OrderStatus | "ALL") => {
+  const getFilterLabel = (s: Filter) => {
     if (s === "ALL") return t("myOrders.all")
+    if (s === "WAIT_AUTHORIZATION") return "待授权"
+    if (s === "IN_PROGRESS") return "充值中"
+    if (s === "EXCEPTION") return "异常订单"
     return t(statusKeys[s])
   }
 
@@ -72,6 +74,7 @@ export default function MyOrdersPage() {
     <div className="mx-auto max-w-3xl">
       <h1 className="mb-6 text-xl font-bold text-foreground">{t("myOrders.title")}</h1>
 
+      <AccountLinks/>
       {/* Status Filter */}
       <div className="mb-6 flex flex-wrap gap-2">
         {STATUS_FILTERS.map((s) => (
@@ -117,7 +120,7 @@ export default function MyOrdersPage() {
 
               {/* Order Summary */}
               <div className="mb-3 flex items-center gap-3 text-sm text-muted-foreground">
-                <span>{order.order_type === "CART" ? t("myOrders.cartOrder") : t("myOrders.directOrder")}</span>
+                <span>{order.order_type === "WALLET_RECHARGE" ? "账户充值" : order.order_type === "CART" ? t("myOrders.cartOrder") : t("myOrders.directOrder")}</span>
                 <span>·</span>
                 <span className="inline-flex items-center gap-1">
                   <PaymentIcon method={order.payment_method} className="h-4 w-4" />
@@ -142,7 +145,9 @@ export default function MyOrdersPage() {
                       {t("payment.continuePay")}
                     </Link>
                   )}
-                  {order.status === "DELIVERED" && (
+                  {["WAIT_AUTHORIZATION","IN_PROGRESS","EXCEPTION"].includes(statusFilter) && <Link className="text-primary" href={"/my/recharge-tasks?order_id="+order.id}>充值进度</Link>}
+                  {order.order_type !== "WALLET_RECHARGE" && order.status === "PAID" && <Link className="text-primary" href={`/order/query?orderId=${order.id}`}>查看交付</Link>}
+                  {order.status === "DELIVERED" && order.order_type !== "WALLET_RECHARGE" && (
                     <Link
                       href={`/order/query?orderId=${order.id}`}
                       className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-3 text-xs font-medium text-foreground hover:bg-accent"

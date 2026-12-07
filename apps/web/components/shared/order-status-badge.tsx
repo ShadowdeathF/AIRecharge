@@ -9,6 +9,7 @@ const statusStyles: Record<OrderStatus, string> = {
   PENDING: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400",
   PAID: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400",
   DELIVERED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400",
+  REFUNDED: "bg-muted text-muted-foreground",
   EXPIRED: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
 }
 
@@ -17,6 +18,7 @@ const statusKeys: Record<OrderStatus, TranslationKey> = {
   PAID: "status.PAID",
   DELIVERED: "status.DELIVERED",
   EXPIRED: "status.EXPIRED",
+  REFUNDED: "status.REFUNDED",
 }
 
 export function OrderStatusBadge({ status }: { status: OrderStatus }) {

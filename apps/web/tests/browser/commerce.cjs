@@ -20,7 +20,7 @@ async function login(page,admin=false) {
   await page.locator("#account").fill(admin?"ui-admin":"ui-user")
   await page.locator("#password").fill("fixture-only")
   await page.locator('button[type="submit"]').click()
-  await page.waitForURL(new RegExp(admin?"/admin/invoices$":"/my/account$"))
+  await page.waitForURL(new RegExp(admin?"/admin/invoices$":"/my/account$"),{waitUntil:"domcontentloaded"})
 }
 async function layout(page) {
   await page.locator("h1").first().waitFor()
@@ -75,6 +75,32 @@ async function topupAndCheckout(page,fixture) {
     assert.equal(order.expected_total,"80.00")
     assert.ok(order.idempotency_key)
   }
+  // A dropped HTTP response can leave the cart empty after the merchant order has committed.
+  await go(page,"/checkout")
+  await page.getByRole("button",{name:/余额支付/}).waitFor()
+  await page.locator('input[type="email"]').fill("ui@example.test")
+  await button(page,"模拟支付").click()
+  let lostRequest
+  await page.route("**/api/orders/from-cart",async route=>{
+    lostRequest=route.request().postDataJSON()
+    await route.abort("connectionreset")
+  })
+  await page.getByRole("button",{name:/确认订单/}).click()
+  await button(page,"找回上次订单").waitFor().catch(async error=>{
+    throw new Error("Recovery button missing. Path="+new URL(page.url()).pathname+" email="+await page.locator('input[type="email"]').inputValue()+" intercepted="+Boolean(lostRequest)+
+      " receipts="+await page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith("unconfirmed-checkout")).length)+
+      " notice="+(await page.locator("[data-sonner-toast]").allTextContents()).join(" "),{cause:error})
+  })
+  await page.route("**/api/cart",route=>route.fulfill({json:{code:0,data:{items:[],item_count:0,total_amount:0}}}))
+  await page.reload()
+  await page.route("**/api/orders/checkout-receipt",route=>{
+    const recovery=route.request().postDataJSON()
+    assert.equal(recovery.idempotency_key,lostRequest.idempotency_key)
+    assert.equal(recovery.order_type,"CART")
+    return route.fulfill({json:{code:0,data:{order_id:ids.external}}})
+  })
+  await button(page,"找回上次订单").click()
+  await page.waitForURL("**/pay/"+ids.external)
   await go(page,"/my/transactions")
   await page.getByText("测试入账",{exact:true}).waitFor()
   await go(page,"/my/orders")

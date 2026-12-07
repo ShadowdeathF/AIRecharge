@@ -5,6 +5,7 @@ import Link from "next/link"
 import { Search, Copy, Download, FileText, CheckCircle2, X, Clock, HelpCircle, ExternalLink } from "lucide-react"
 import { toast } from "sonner"
 import { useLocale, useSiteConfig } from "@/lib/context"
+import { CheckoutRecovery } from "@/components/store/checkout-recovery"
 import { GuestReceiptRecovery } from "@/components/store/guest-receipt-recovery"
 import { captureGuestReceipt, isReceiptOrderId } from "@/lib/guest-receipt"
 import { orderApi } from "@/services/api"
@@ -194,6 +195,7 @@ export default function OrderQueryPage() {
         <p className="mt-1 text-sm text-muted-foreground">{t("order.queryDesc")}</p>
       </div>
 
+      <CheckoutRecovery/>
       {/* Search Form */}
       <div className="rounded-lg border border-border bg-card p-4">
         <div className="flex gap-2">

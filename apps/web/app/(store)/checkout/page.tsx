@@ -5,9 +5,12 @@ import { useRouter } from "next/navigation"
 import { ShoppingBag, Mail, CreditCard, Lock } from "lucide-react"
 import { toast } from "sonner"
 import { useLocale, useCart } from "@/lib/context"
-import { orderApi, paymentApi, withMockFallback, getApiErrorMessage } from "@/services/api"
-import { mockPaymentChannels, mockCreateOrder } from "@/lib/mock-data"
+import { orderApi, paymentApi, getApiErrorMessage } from "@/services/api"
 import { validateEmail, generateIdempotencyKey, getCurrencySymbol, detectPaymentDevice, isMobileDevice } from "@/lib/utils"
+import { PurchaseInvoice } from "@/components/store/purchase-invoice"
+import { WalletCheckout } from "@/components/store/wallet-checkout"
+import { CheckoutRecovery } from "@/components/store/checkout-recovery"
+import { checkoutAttempt } from "@/lib/checkout-attempt"
 import { PaymentSelector } from "@/components/shared/payment-selector"
 import { Turnstile, useTurnstile } from "@/components/shared/turnstile"
 import { setTurnstileHeaders } from "@/services/api"
@@ -21,6 +24,7 @@ export default function CheckoutPage() {
   const [email, setEmail] = useState("")
   const [channels, setChannels] = useState<PaymentChannelItem[]>([])
   const [selectedPayment, setSelectedPayment] = useState("")
+  const [invoiceRequested,setInvoiceRequested] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const emailInputRef = useRef<HTMLInputElement>(null)
   const { turnstileToken, setTurnstileToken, handleTurnstileReset } = useTurnstile()
@@ -30,10 +34,7 @@ export default function CheckoutPage() {
     let cancelled = false
     async function fetchChannels() {
       try {
-        const chs = await withMockFallback(
-          () => paymentApi.getChannels(),
-          () => mockPaymentChannels
-        )
+        const chs = await paymentApi.getChannels()
         if (!cancelled) {
           const enabled = chs.filter(c => c.is_enabled)
           setChannels(enabled)
@@ -69,34 +70,21 @@ export default function CheckoutPage() {
     try {
       setTurnstileHeaders(turnstileToken)
       const device = detectPaymentDevice()
-      const result = await withMockFallback(
-        () => orderApi.createFromCart({
+      const purchase = {
           email,
           payment_method: selectedPayment,
-          idempotency_key: generateIdempotencyKey(),
+          invoice_requested: selectedPayment!=="wallet" && invoiceRequested,
           expected_total: totalAmount.toFixed(2),
           device,
-        }),
-        () => mockCreateOrder(email, selectedPayment)
-      )
+      }
+      const attempt = await checkoutAttempt("createFromCart", [purchase, items], selectedPayment)
+      const result = await orderApi.createFromCart({...purchase, idempotency_key:attempt.key})
+      attempt.complete()
       await refreshCart()
       toast.success(t("checkout.processingOrder"))
-      const payUrlH5 = result.payment.pay_url || ""
-      const qr = result.payment.qrcode_url || result.payment.payment_url || ""
-      let payUrl = `/pay/${result.payment.order_id}?method=${selectedPayment}`
-      if (qr) payUrl += `&qr=${encodeURIComponent(qr)}`
-      if (payUrlH5) payUrl += `&payurl=${encodeURIComponent(payUrlH5)}`
-      // 移动端非微信：直接跳转网关支付页，避免中间经过 pay 页面的延迟
-      // 导致支付宝 H5 session token 过期（"会话超时"）
-      // 微信支付的 jspay 走 JSAPI（需微信浏览器），普通浏览器不能跳转，只能到 pay 页展示二维码
-      const isWechat = ["wechat", "wxpay"].includes(selectedPayment.toLowerCase())
-      if (isMobileDevice() && payUrlH5 && !isWechat) {
-        sessionStorage.setItem(`pay_redirected_${result.payment.order_id}`, "1")
-        window.location.href = payUrlH5
-        return
-      }
-      router.push(payUrl)
+      router.push(`/pay/${result.payment.order_id}?method=${encodeURIComponent(selectedPayment)}`)
     } catch (err: unknown) {
+      window.dispatchEvent(new Event("checkout-receipt-change"))
       toast.error(getApiErrorMessage(err, t))
       await refreshCart().catch(() => {})
       handleTurnstileReset()
@@ -107,6 +95,7 @@ export default function CheckoutPage() {
 
   return (
     <div className="mx-auto max-w-2xl">
+      <CheckoutRecovery/>
       <div className="mb-6 flex items-center gap-3">
         <ShoppingBag className="h-6 w-6 text-primary" />
         <h1 className="text-2xl font-bold text-foreground">{t("checkout.title")}</h1>
@@ -170,6 +159,8 @@ export default function CheckoutPage() {
             selected={selectedPayment}
             onSelect={setSelectedPayment}
           />
+          <WalletCheckout amount={totalAmount.toFixed(2)} method={selectedPayment} select={setSelectedPayment}/>
+          <PurchaseInvoice method={selectedPayment} value={invoiceRequested} change={setInvoiceRequested}/>
         </div>
 
         {/* Security notice */}

@@ -1,12 +1,10 @@
 package com.orionkey.service.impl;
 
-import com.orionkey.constant.CardKeyStatus;
 import com.orionkey.constant.ErrorCode;
 import com.orionkey.entity.CartItem;
 import com.orionkey.entity.Product;
 import com.orionkey.entity.ProductSpec;
 import com.orionkey.exception.BusinessException;
-import com.orionkey.repository.CardKeyRepository;
 import com.orionkey.repository.CartItemRepository;
 import com.orionkey.repository.ProductRepository;
 import com.orionkey.repository.ProductSpecRepository;
@@ -24,10 +22,10 @@ import java.util.*;
 public class CartServiceImpl implements CartService {
     private final com.orionkey.finance.CompanyPricingService companyPricingService;
 
+    private final com.orionkey.recharge.FulfillmentCatalog fulfillment;
     private final CartItemRepository cartItemRepository;
     private final ProductRepository productRepository;
     private final ProductSpecRepository productSpecRepository;
-    private final CardKeyRepository cardKeyRepository;
     private final SiteConfigRepository siteConfigRepository;
 
     @Override
@@ -103,9 +101,7 @@ public class CartServiceImpl implements CartService {
         }
 
         // Advisory stock check: 购物车已有数量 + 新增数量 ≤ 可用库存
-        long available = specId != null
-                ? cardKeyRepository.countByProductIdAndSpecIdAndStatus(productId, specId, CardKeyStatus.AVAILABLE)
-                : cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(productId, CardKeyStatus.AVAILABLE);
+        long available = fulfillment.available(product,specId);
         if (totalQty > available) {
             throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK,
                     "该商品库存不足，最多可购买 " + available + " 件",
@@ -142,9 +138,8 @@ public class CartServiceImpl implements CartService {
         verifyOwnership(item, userId, sessionToken);
 
         // Advisory stock check
-        long available = item.getSpecId() != null
-                ? cardKeyRepository.countByProductIdAndSpecIdAndStatus(item.getProductId(), item.getSpecId(), CardKeyStatus.AVAILABLE)
-                : cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(item.getProductId(), CardKeyStatus.AVAILABLE);
+        Product product=productRepository.findById(item.getProductId()).orElseThrow(()->com.orionkey.recharge.FulfillmentCatalog.bad("商品不存在"));
+        long available=fulfillment.available(product,item.getSpecId());
         if (quantity > available) {
             throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK,
                     "该商品库存不足，最多可购买 " + available + " 件",
@@ -231,9 +226,8 @@ public class CartServiceImpl implements CartService {
         map.put("quantity", item.getQuantity());
         map.put("subtotal", unitPrice.multiply(BigDecimal.valueOf(item.getQuantity())));
 
-        long stockAvailable = item.getSpecId() != null
-                ? cardKeyRepository.countByProductIdAndSpecIdAndStatus(item.getProductId(), item.getSpecId(), CardKeyStatus.AVAILABLE)
-                : cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(item.getProductId(), CardKeyStatus.AVAILABLE);
+        long stockAvailable = product == null ? 0 : fulfillment.available(product,item.getSpecId());
+        if (product != null) map.put("fulfillment_mode",fulfillment.resolve(product,item.getSpecId()).mode());
         map.put("stock_available", stockAvailable);
 
         return map;

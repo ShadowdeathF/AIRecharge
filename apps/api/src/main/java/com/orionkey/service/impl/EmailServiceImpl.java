@@ -15,7 +15,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -46,7 +45,6 @@ public class EmailServiceImpl implements EmailService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    @Async
     @Override
     public void sendDeliveryEmail(UUID orderId) {
         if (!mailEnabled) {
@@ -61,7 +59,7 @@ public class EmailServiceImpl implements EmailService {
             }
 
             List<OrderItem> items = orderItemRepository.findByOrderId(orderId);
-            List<CardKey> keys = cardKeyRepository.findByOrderId(orderId);
+            List<CardKey> keys = cardKeyRepository.deliveredCustomerKeys(orderId);
             Map<UUID, OrderItem> itemMap = items.stream()
                     .collect(Collectors.toMap(OrderItem::getId, i -> i));
             Map<UUID, List<CardKey>> grouped = keys.stream()
@@ -82,11 +80,9 @@ public class EmailServiceImpl implements EmailService {
             helper.setText(html, true);
 
             mailSender.send(message);
-            log.info("Delivery email sent for order {} to {}", orderId, order.getEmail());
+            log.info("Delivery email sent for order {}", orderId);
         } catch (MessagingException e) {
-            log.error("Failed to send delivery email for order {}: {}", orderId, e.getMessage(), e);
-        } catch (Exception e) {
-            log.error("Unexpected error sending delivery email for order {}: {}", orderId, e.getMessage(), e);
+            throw new IllegalStateException("交付邮件构建失败", e);
         }
     }
 

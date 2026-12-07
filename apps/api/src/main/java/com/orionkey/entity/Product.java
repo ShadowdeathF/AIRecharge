@@ -15,7 +15,7 @@ import java.util.UUID;
 @AllArgsConstructor
 @Entity
 @Table(name = "products")
-public class Product extends BaseEntity {
+public class Product extends com.orionkey.recharge.FulfillmentFields {
 
     @Column(nullable = false)
     private String title;

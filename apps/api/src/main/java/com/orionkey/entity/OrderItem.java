@@ -15,7 +15,7 @@ import java.util.UUID;
 @AllArgsConstructor
 @Entity
 @Table(name = "order_items")
-public class OrderItem extends BaseEntity {
+public class OrderItem extends com.orionkey.recharge.FulfillmentFields {
 
     @Column(nullable = false)
     private UUID orderId;

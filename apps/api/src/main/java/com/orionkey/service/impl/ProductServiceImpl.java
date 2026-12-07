@@ -27,6 +27,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class ProductServiceImpl implements ProductService {
 
+    private final com.orionkey.recharge.FulfillmentCatalog fulfillment;
     private final ProductRepository productRepository;
     private final ProductSpecRepository productSpecRepository;
     private final WholesaleRuleRepository wholesaleRuleRepository;
@@ -115,6 +116,7 @@ public class ProductServiceImpl implements ProductService {
         if (req.containsKey("is_enabled")) product.setEnabled((boolean) req.get("is_enabled"));
         if (req.containsKey("initial_sales")) product.setInitialSales(((Number) req.get("initial_sales")).intValue());
         if (req.containsKey("sort_order")) product.setSortOrder(((Number) req.get("sort_order")).intValue());
+        fulfillment.configure(product, req);
         productRepository.save(product);
         return toProductDetail(product);
     }
@@ -139,6 +141,7 @@ public class ProductServiceImpl implements ProductService {
         if (req.containsKey("is_enabled")) product.setEnabled((boolean) req.get("is_enabled"));
         if (req.containsKey("initial_sales")) product.setInitialSales(((Number) req.get("initial_sales")).intValue());
         if (req.containsKey("sort_order")) product.setSortOrder(((Number) req.get("sort_order")).intValue());
+        fulfillment.configure(product, req);
         productRepository.save(product);
     }
 
@@ -175,6 +178,7 @@ public class ProductServiceImpl implements ProductService {
         spec.setPrice(new BigDecimal(req.get("price").toString()));
         if (req.containsKey("is_visible")) spec.setVisible((boolean) req.get("is_visible"));
         if (req.containsKey("sort_order")) spec.setSortOrder(((Number) req.get("sort_order")).intValue());
+        fulfillment.configure(spec,req);
         productSpecRepository.save(spec);
     }
 
@@ -196,6 +200,7 @@ public class ProductServiceImpl implements ProductService {
         if (req.containsKey("price")) spec.setPrice(new BigDecimal(req.get("price").toString()));
         if (req.containsKey("is_visible")) spec.setVisible((boolean) req.get("is_visible"));
         if (req.containsKey("sort_order")) spec.setSortOrder(((Number) req.get("sort_order")).intValue());
+        fulfillment.configure(spec,req);
         productSpecRepository.save(spec);
     }
 
@@ -247,13 +252,6 @@ public class ProductServiceImpl implements ProductService {
         }
     }
 
-    private long getStockAvailable(UUID productId, UUID specId) {
-        if (specId != null) {
-            return cardKeyRepository.countByProductIdAndSpecIdAndStatus(productId, specId, CardKeyStatus.AVAILABLE);
-        }
-        return cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(productId, CardKeyStatus.AVAILABLE);
-    }
-
     @SuppressWarnings("unchecked")
     private Map<String, Object> personalized(Product product, Map<String, Object> map) {
         UUID userId = com.orionkey.context.RequestContext.getUserId();
@@ -294,15 +292,17 @@ public class ProductServiceImpl implements ProductService {
         if (hasSpecs) {
             // 多规格模式：按各规格分别统计可用库存求和（精确隔离，不含默认库存池和已删除规格的卡密）
             stockAvailable = specs.stream()
-                    .mapToLong(s -> cardKeyRepository.countByProductIdAndSpecIdAndStatus(p.getId(), s.getId(), CardKeyStatus.AVAILABLE))
+                    .mapToLong(s -> fulfillment.available(p, s.getId()))
                     .sum();
         } else {
             // 无规格模式：仅统计 spec_id=null 的卡密
-            stockAvailable = cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(p.getId(), CardKeyStatus.AVAILABLE);
+            stockAvailable = fulfillment.available(p,null);
         }
         map.put("stock_available", stockAvailable);
         map.put("has_specs", hasSpecs);
         map.put("delivery_type", p.getDeliveryType());
+        putFulfillment(map, p);
+        map.put("fulfillment_mode", com.orionkey.recharge.FulfillmentCatalog.resolve(p,(ProductSpec)null).mode());
         map.put("sales_count", orderItemRepository.sumQuantityByProductId(p.getId()));
         map.put("initial_sales", p.getInitialSales());
         map.put("created_at", p.getCreatedAt());
@@ -327,12 +327,22 @@ public class ProductServiceImpl implements ProductService {
         return map;
     }
 
+    private void putFulfillment(Map<String,Object> result, com.orionkey.recharge.FulfillmentFields item) {
+        result.put("fulfillment_mode",item.getFulfillmentMode());
+        result.put("provider_code",item.getProviderCode());
+        result.put("upstream_product",item.getUpstreamProduct());
+        result.put("upstream_plan",item.getUpstreamPlan());
+    }
+
     private Map<String, Object> toSpecMap(ProductSpec s) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", s.getId());
         map.put("name", s.getName());
         map.put("price", s.getPrice());
-        map.put("stock_available", getStockAvailable(s.getProductId(), s.getId()));
+        Product product = productRepository.findById(s.getProductId()).orElseThrow();
+        putFulfillment(map, s);
+        map.put("effective_fulfillment_mode", com.orionkey.recharge.FulfillmentCatalog.resolve(product,s).mode());
+        map.put("stock_available", fulfillment.available(product,s.getId()));
         // 有效卡密数量（AVAILABLE/SOLD/LOCKED），用于前端判断删除规格时是否需要确认
         map.put("card_key_count", cardKeyRepository.countByProductIdAndSpecIdExcludingStatus(
                 s.getProductId(), s.getId(), CardKeyStatus.INVALID));

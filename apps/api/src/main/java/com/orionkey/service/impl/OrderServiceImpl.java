@@ -1,6 +1,5 @@
 package com.orionkey.service.impl;
 
-import com.orionkey.constant.CardKeyStatus;
 import com.orionkey.constant.ErrorCode;
 import com.orionkey.constant.OrderStatus;
 import com.orionkey.constant.OrderType;
@@ -32,7 +31,10 @@ public class OrderServiceImpl implements OrderService {
     private final ProductSpecRepository productSpecRepository;
     private final com.orionkey.finance.CompanyPricingService companyPricingService;
     private final CartItemRepository cartItemRepository;
-    private final CardKeyRepository cardKeyRepository;
+    private final com.orionkey.wallet.WalletService wallets;
+    private final com.orionkey.wallet.WalletConfigService walletConfig;
+    private final com.orionkey.wallet.PaidOrderService paidOrders;
+    private final com.orionkey.recharge.FulfillmentCatalog fulfillment;
     private final SiteConfigRepository siteConfigRepository;
     private final PaymentChannelRepository paymentChannelRepository;
     private final PaymentService paymentService;
@@ -42,7 +44,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public Map<String, Object> createDirectOrder(Map<String, Object> req, UUID userId, String clientIp, String sessionToken) {
         String device = (String) req.get("device");
-        String idempotencyKey = (String) req.get("idempotency_key");
+        String idempotencyKey = checkoutKey(req, userId, OrderType.DIRECT);
         if (idempotencyKey != null) {
             Optional<Order> existing = orderRepository.findByIdempotencyKey(idempotencyKey);
             if (existing.isPresent()) {
@@ -52,6 +54,7 @@ public class OrderServiceImpl implements OrderService {
                         || (userId == null && existingOrder.getUserId() == null
                             && Objects.equals(sessionToken, existingOrder.getSessionToken()));
                 if (sameOwner) {
+                    verifyWalletReplay(existingOrder, req);
                     return buildOrderResult(existingOrder, device);
                 }
                 // 不同用户/会话的相同幂等键 — 清除以避免唯一约束冲突，视为无幂等键的新订单
@@ -84,9 +87,7 @@ public class OrderServiceImpl implements OrderService {
         validateSpecConsistency(product, specId);
 
         // Stock check (advisory)
-        long available = specId != null
-                ? cardKeyRepository.countByProductIdAndSpecIdAndStatus(productId, specId, CardKeyStatus.AVAILABLE)
-                : cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(productId, CardKeyStatus.AVAILABLE);
+        long available = fulfillment.available(product, specId);
         if (available < quantity) {
             throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK, "库存不足",
                     Map.of("available", available));
@@ -134,6 +135,7 @@ public class OrderServiceImpl implements OrderService {
         item.setCompanyQuoteId(priceQuote.quoteId());
         item.setPriceSource(priceQuote.source());
         item.setSubtotal(totalAmount);
+        fulfillment.snapshot(item, product, userId, paymentMethod);
         orderItemRepository.save(item);
 
         return buildOrderResult(order, device);
@@ -143,7 +145,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public Map<String, Object> createCartOrder(Map<String, Object> req, UUID userId, String clientIp, String sessionToken) {
         String device = (String) req.get("device");
-        String idempotencyKey = (String) req.get("idempotency_key");
+        String idempotencyKey = checkoutKey(req, userId, OrderType.CART);
         if (idempotencyKey != null) {
             Optional<Order> existing = orderRepository.findByIdempotencyKey(idempotencyKey);
             if (existing.isPresent()) {
@@ -152,6 +154,7 @@ public class OrderServiceImpl implements OrderService {
                         || (userId == null && existingOrder.getUserId() == null
                             && Objects.equals(sessionToken, existingOrder.getSessionToken()));
                 if (sameOwner) {
+                    verifyWalletReplay(existingOrder, req);
                     return buildOrderResult(existingOrder, device);
                 }
                 // 不同用户/会话的相同幂等键 — 清除以避免唯一约束冲突，视为无幂等键的新订单
@@ -215,9 +218,7 @@ public class OrderServiceImpl implements OrderService {
             validateSpecConsistency(product, ci.getSpecId());
 
             // Advisory stock check (same pattern as createDirectOrder)
-            long available = ci.getSpecId() != null
-                    ? cardKeyRepository.countByProductIdAndSpecIdAndStatus(ci.getProductId(), ci.getSpecId(), CardKeyStatus.AVAILABLE)
-                    : cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(ci.getProductId(), CardKeyStatus.AVAILABLE);
+            long available = fulfillment.available(product, ci.getSpecId());
             if (available < ci.getQuantity()) {
                 throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK,
                         "商品「" + product.getTitle() + "」库存不足",
@@ -248,6 +249,7 @@ public class OrderServiceImpl implements OrderService {
             item.setCompanyQuoteId(priceQuote.quoteId());
             item.setPriceSource(priceQuote.source());
             item.setSubtotal(subtotal);
+            fulfillment.snapshot(item, product, userId, paymentMethod);
             orderItemRepository.save(item);
         }
 
@@ -272,7 +274,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public Map<String, Object> getOrderStatus(UUID orderId) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "订单不存在"));
         // Auto expire check
         if (order.getStatus() == OrderStatus.PENDING && order.getExpiresAt().isBefore(LocalDateTime.now())) {
@@ -282,6 +284,11 @@ public class OrderServiceImpl implements OrderService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("order_id", order.getId());
         result.put("status", order.getStatus().name());
+        result.put("order_type", order.getOrderType());
+        if (order.getStatus() == OrderStatus.PENDING) {
+            result.put("pay_url", order.getPaymentUrl());
+            result.put("qrcode_url", order.getQrcodeUrl());
+        }
         result.put("mock_payment", mockPayments.isEnabled()
                 && MockPaymentService.CHANNEL_CODE.equals(order.getPaymentMethod()));
         result.put("expires_at", order.getExpiresAt());
@@ -303,6 +310,7 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
+    @Transactional
     public Map<String, Object> refreshOrderStatus(UUID orderId) {
         // In a real implementation, this would query the payment provider
         return getOrderStatus(orderId);
@@ -312,12 +320,7 @@ public class OrderServiceImpl implements OrderService {
     @Scheduled(fixedRate = 60000)
     @Transactional
     public void expireOrders() {
-        List<Order> expired = orderRepository.findExpiredOrders(LocalDateTime.now());
-        for (Order order : expired) {
-            order.setStatus(OrderStatus.EXPIRED);
-            orderRepository.save(order);
-            log.info("Order expired: {}", order.getId());
-        }
+        orderRepository.expirePending(LocalDateTime.now());
     }
 
     private void checkPendingOrderLimits(UUID userId, String clientIp, String email) {
@@ -347,9 +350,14 @@ public class OrderServiceImpl implements OrderService {
 
     private Map<String, Object> buildOrderResult(Order order, String device) {
         List<OrderItem> items = orderItemRepository.findByOrderId(order.getId());
+        Map<String, Object> payment;
+        if ("wallet".equals(order.getPaymentMethod())) {
+            paidOrders.payFromWallet(order.getId(), order.getUserId());
+            payment = Map.of("order_id", order.getId(), "status", order.getStatus());
+        } else {
+            payment = paymentService.createPayment(order.getId(), order.getPaymentMethod(), order.getActualAmount(), device);
+        }
         Map<String, Object> orderDetail = toOrderDetail(order, items);
-        Map<String, Object> payment = paymentService.createPayment(
-                order.getId(), order.getPaymentMethod(), order.getActualAmount(), device);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("order", orderDetail);
@@ -410,6 +418,7 @@ public class OrderServiceImpl implements OrderService {
      * 支付渠道前置校验 — 在订单落库前确认渠道存在且启用，防止伪造不存在的支付方式绕过后续校验
      */
     private void validatePaymentMethod(String paymentMethod) {
+        if ("wallet".equals(paymentMethod)) return;
         if (MockPaymentService.CHANNEL_CODE.equals(paymentMethod)) {
             mockPayments.requireEnabled();
             return;
@@ -426,6 +435,33 @@ public class OrderServiceImpl implements OrderService {
     private int getMaxPurchasePerUser() {
         int val = getConfigInt("max_purchase_per_user", 999);
         return (val > 0 && val <= 999) ? val : 999;
+    }
+
+    private void verifyWalletReplay(Order order, Map<String,Object> req) {
+        if (!"wallet".equals(order.getPaymentMethod())) return;
+        boolean matches=Objects.equals(order.getEmail(), req.get("email"));
+        if (order.getOrderType()==OrderType.DIRECT) {
+            List<OrderItem> lines=orderItemRepository.findByOrderId(order.getId());
+            matches = matches && lines.size()==1
+                    && lines.getFirst().getProductId().toString().equals(req.get("product_id"))
+                    && Objects.equals(Objects.toString(lines.getFirst().getSpecId(),null),req.get("spec_id"))
+                    && req.get("quantity") instanceof Number quantity
+                    && quantity.intValue()==lines.getFirst().getQuantity();
+        }
+        if (!matches) throw new BusinessException(ErrorCode.BAD_REQUEST, "请求编号已用于不同商品订单");
+        companyPricingService.assertExpectedTotal(req.get("expected_total"),order.getActualAmount());
+    }
+
+    private String checkoutKey(Map<String,Object> req, UUID owner, OrderType type) {
+        String key=(String)req.get("idempotency_key");
+        if (!"wallet".equals(req.get("payment_method"))) {
+            if (key!=null && (key.startsWith("wallet/") || key.startsWith("recharge/")))
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "无效请求编号");
+            return key;
+        }
+        walletConfig.requireEnabled();
+        wallets.account(owner); // Serialize concurrent requests before the idempotency lookup.
+        return "wallet/"+type+"/"+owner+"/"+com.orionkey.finance.FinanceSupport.text(key,100,"余额支付请求编号");
     }
 
     private int getConfigInt(String key, int defaultValue) {

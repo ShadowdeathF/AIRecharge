@@ -16,7 +16,13 @@ public class FinanceOrderSync {
     @Service @RequiredArgsConstructor
     public static class Worker {
         private final FinanceTradeService trades;
+        private final com.orionkey.repository.OrderRepository orders;
         @Transactional(propagation=Propagation.REQUIRES_NEW)
-        public void sync(FinanceOrderEvent event){trades.syncOrder(event.orderId());}
+        public void sync(FinanceOrderEvent event){
+            orders.findById(event.orderId())
+                    .filter(o -> o.getOrderType()!=com.orionkey.constant.OrderType.WALLET_RECHARGE)
+                    .filter(o -> !"wallet".equals(o.getPaymentMethod()) || o.getStatus()==com.orionkey.constant.OrderStatus.DELIVERED)
+                    .ifPresent(o -> trades.syncOrder(o.getId()));
+        }
     }
 }

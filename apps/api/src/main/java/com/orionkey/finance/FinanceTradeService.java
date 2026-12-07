@@ -130,6 +130,8 @@ public class FinanceTradeService {
     @Transactional public TradeView syncOrder(UUID orderId){
         support.guard();Order order=orders.findById(orderId).orElseThrow(()->bad("来源订单不存在"));
         if(order.getPaidAt()==null || !List.of(OrderStatus.PAID,OrderStatus.DELIVERED).contains(order.getStatus()))throw bad("来源订单尚未付款");
+        if(order.getOrderType()==com.orionkey.constant.OrderType.WALLET_RECHARGE)throw bad("余额充值不属于商品销售收入");
+        if("wallet".equals(order.getPaymentMethod()) && order.getStatus()!=OrderStatus.DELIVERED)throw bad("余额商品订单完成履约后记账");
         var existing=trades.findBySourceOrderId(orderId);FinanceTrade trade;
         if(existing.isPresent())trade=existing.get();
         else{
@@ -139,7 +141,7 @@ public class FinanceTradeService {
             trade.setDueAmount(amount(knownIncome?received:order.getTotalAmount()==null?BigDecimal.ZERO:order.getTotalAmount(),false));trade.setReceivedAmount(received);trade.setReceiptFinal(knownIncome);
             List<TradeLine> snapshot=orderItems.findByOrderId(orderId).stream().map(i->new TradeLine(i.getId().toString(),i.getProductId(),i.getSpecId(),i.getProductTitle(),i.getSpecName(),i.getQuantity(),i.getUnitPrice(),null,i.getCompanyQuoteId())).toList();
             trade.setItemsJson(support.json(snapshot));trades.save(trade);
-            if(knownIncome){FinanceCashMovement receipt=new FinanceCashMovement();receipt.setTradeId(trade.getId());receipt.setKind("RECEIPT");receipt.setAmount(received);receipt.setHappenedOn(trade.getBusinessDate());receipt.setIdempotencyKey("online-receipt:"+orderId);receipt.setReference(order.getEpayTradeNo());cash.save(receipt);}
+            if(knownIncome){FinanceCashMovement receipt=new FinanceCashMovement();receipt.setTradeId(trade.getId());receipt.setKind("wallet".equals(order.getPaymentMethod()) ? "WALLET_CONSUMPTION" : "RECEIPT");receipt.setAmount(received);receipt.setHappenedOn(trade.getBusinessDate());receipt.setIdempotencyKey("online-receipt:"+orderId);receipt.setReference(order.getEpayTradeNo());cash.save(receipt);}
             support.audit("trade.sync_order",trade.getId(),null,Map.of("source_order_id",orderId),null,null);
         }
         if("DRAFT".equals(trade.getStatus()) && order.getStatus()==OrderStatus.DELIVERED)attributeDelivered(trade,orderId);

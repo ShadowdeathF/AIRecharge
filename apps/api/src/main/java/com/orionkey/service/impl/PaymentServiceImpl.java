@@ -54,6 +54,11 @@ public class PaymentServiceImpl implements PaymentService {
             mockPayments.requireEnabled();
             Order order = orderRepository.findById(orderId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "订单不存在"));
+            if(order.getPaymentFeeRate()==null) {
+                order.setPaymentFeeRate(BigDecimal.ZERO);
+                order.setPaymentFeeAmount(BigDecimal.ZERO);
+                orderRepository.save(order);
+            }
             return buildResult(order);
         }
         // 1. 查找渠道并验证已启用
@@ -66,6 +71,16 @@ public class PaymentServiceImpl implements PaymentService {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "订单不存在"));
 
+        if(!paymentMethod.equals(order.getPaymentMethod()) || order.getActualAmount()==null || order.getActualAmount().compareTo(amount)!=0)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "支付参数与订单快照不一致");
+        if (order.getStatus()!=com.orionkey.constant.OrderStatus.PENDING) return buildResult(order);
+        if(order.getPaymentFeeRate()==null) {
+            BigDecimal rate=channel.getFeeRate();
+            if(rate==null || rate.signum()<0 || rate.compareTo(BigDecimal.ONE)>0)
+                throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "支付渠道费率无效");
+            order.setPaymentFeeRate(rate);
+            order.setPaymentFeeAmount(order.getActualAmount().multiply(rate).setScale(2,java.math.RoundingMode.HALF_UP));
+        }
         // 3. 幂等：已有支付URL直接返回（paymentUrl 或 qrcodeUrl 任一存在即可）
         if ((order.getPaymentUrl() != null && !order.getPaymentUrl().isEmpty())
                 || (order.getQrcodeUrl() != null && !order.getQrcodeUrl().isEmpty())) {
@@ -97,7 +112,7 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         ChannelConfig config = buildChannelConfig(channel);
-        String productName = buildProductName(order.getId());
+        String productName = order.getOrderType()==com.orionkey.constant.OrderType.WALLET_RECHARGE ? "账户充值" : buildProductName(order.getId());
 
         EpayResult epayResult = epayService.createPayment(
                 config,
@@ -135,6 +150,7 @@ public class PaymentServiceImpl implements PaymentService {
     private Map<String, Object> buildResult(Order order) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("order_id", order.getId());
+        result.put("mock_payment", MockPaymentService.CHANNEL_CODE.equals(order.getPaymentMethod()) && mockPayments.isEnabled());
         // payment_url: 兼容旧逻辑，优先返回 qrcodeUrl（PC 二维码），fallback 到 paymentUrl（H5 跳转）
         String effectiveUrl = order.getQrcodeUrl() != null ? order.getQrcodeUrl() : order.getPaymentUrl();
         result.put("payment_url", effectiveUrl);
@@ -176,11 +192,11 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> repay(UUID orderId, String device, UUID requestUserId) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "订单不存在"));
 
         // F9: 归属校验 — 已登录用户只能 repay 自己的订单
-        if (order.getUserId() != null && requestUserId != null
+        if (order.getUserId() != null
                 && !order.getUserId().equals(requestUserId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权操作此订单");
         }

@@ -20,6 +20,7 @@ public class FinanceOrderSync {
         @Transactional(propagation=Propagation.REQUIRES_NEW)
         public void sync(FinanceOrderEvent event){
             orders.findById(event.orderId())
+                    .filter(o -> !"mock".equals(o.getPaymentMethod()))
                     .filter(o -> o.getOrderType()!=com.orionkey.constant.OrderType.WALLET_RECHARGE)
                     .filter(o -> !"wallet".equals(o.getPaymentMethod()) || o.getStatus()==com.orionkey.constant.OrderStatus.DELIVERED)
                     .ifPresent(o -> trades.syncOrder(o.getId()));

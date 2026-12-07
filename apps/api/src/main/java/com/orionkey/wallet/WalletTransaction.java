@@ -1,27 +1,62 @@
 package com.orionkey.wallet;
 
 import com.orionkey.entity.BaseEntity;
+
 import jakarta.persistence.*;
+
 import lombok.Getter;
 import lombok.Setter;
+
 import java.math.BigDecimal;
 import java.util.UUID;
 
-@Entity @Table(name = "wallet_transaction", uniqueConstraints =
-    @UniqueConstraint(columnNames={"user_id","transaction_type","business_order_id"}))
-@Getter @Setter
+@Entity
+@Table(
+        name = "wallet_transaction",
+        uniqueConstraints =
+                @UniqueConstraint(
+                        columnNames = {"user_id", "transaction_type", "business_order_id"}))
+@Getter
+@Setter
 public class WalletTransaction extends BaseEntity {
-    @Column(name="user_id",nullable=false) private UUID userId;
-    @Column(name="transaction_type",nullable=false) private String transactionType;
-    @Column(name="business_order_id",nullable=false) private UUID businessOrderId;
-    @Column(nullable=false,precision=18,scale=2) private BigDecimal amount;
-    @Column(nullable=false,precision=18,scale=2) private BigDecimal balanceBefore;
-    @Column(nullable=false,precision=18,scale=2) private BigDecimal balanceAfter;
-    @Column(nullable=false,precision=18,scale=2) private BigDecimal frozenBefore;
-    @Column(nullable=false,precision=18,scale=2) private BigDecimal frozenAfter;
+    @Column(name = "user_id", nullable = false)
+    private UUID userId;
+
+    @Column(name = "transaction_type", nullable = false)
+    private String transactionType;
+
+    @Column(name = "business_order_id", nullable = false)
+    private UUID businessOrderId;
+
+    @Column(nullable = false, precision = 18, scale = 2)
+    private BigDecimal amount;
+
+    @Column(nullable = false, precision = 18, scale = 2)
+    private BigDecimal balanceBefore;
+
+    @Column(nullable = false, precision = 18, scale = 2)
+    private BigDecimal balanceAfter;
+
+    @Column(nullable = false, precision = 18, scale = 2)
+    private BigDecimal frozenBefore;
+
+    @Column(nullable = false, precision = 18, scale = 2)
+    private BigDecimal frozenAfter;
+
     private UUID actorId;
-    @Column(length=500) private String remark;
-    public UUID getTransactionNo() { return getId(); }
-    public String getCurrency() { return "CNY"; }
-    public String getStatus() { return "POSTED"; }
+
+    @Column(length = 500)
+    private String remark;
+
+    public UUID getTransactionNo() {
+        return getId();
+    }
+
+    public String getCurrency() {
+        return "CNY";
+    }
+
+    public String getStatus() {
+        return "POSTED";
+    }
 }

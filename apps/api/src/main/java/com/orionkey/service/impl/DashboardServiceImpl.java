@@ -1,7 +1,6 @@
 package com.orionkey.service.impl;
 
 import com.orionkey.constant.CardKeyStatus;
-import com.orionkey.constant.OrderStatus;
 import com.orionkey.entity.Order;
 import com.orionkey.entity.Product;
 import com.orionkey.entity.VisitStats;
@@ -80,10 +79,7 @@ public class DashboardServiceImpl implements DashboardService {
         LocalDateTime startDt = start.atStartOfDay();
         LocalDateTime endDt = end.plusDays(1).atStartOfDay();
 
-        List<Order> orders = orderRepository.findAll().stream()
-                .filter(o -> (o.getStatus() == OrderStatus.PAID || o.getStatus() == OrderStatus.DELIVERED) && o.getPaidAt() != null)
-                .filter(o -> !o.getPaidAt().isBefore(startDt) && o.getPaidAt().isBefore(endDt))
-                .toList();
+        List<Order> orders = orderRepository.paidProductOrders(startDt, endDt);
 
         Map<String, BigDecimal> salesMap = new TreeMap<>();
         Map<String, Integer> countMap = new TreeMap<>();

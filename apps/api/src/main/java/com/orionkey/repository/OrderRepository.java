@@ -59,14 +59,23 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @Query("SELECT o FROM Order o WHERE o.riskFlagged = true ORDER BY o.createdAt DESC")
     Page<Order> findRiskFlaggedOrders(Pageable pageable);
 
+    // Shared by paid-product dashboards and the finance ledger. Wallet purchases enter after fulfillment.
+    String REPORTABLE_SALE = "o.orderType <> com.orionkey.constant.OrderType.WALLET_RECHARGE "
+            + "and (o.paymentMethod is null or o.paymentMethod <> 'mock') "
+            + "and (o.status = com.orionkey.constant.OrderStatus.DELIVERED or "
+            + "(o.status = com.orionkey.constant.OrderStatus.PAID and (o.paymentMethod is null or o.paymentMethod <> 'wallet')))";
+
+    @Query("select o from Order o where " + REPORTABLE_SALE + " and o.paidAt >= :start and o.paidAt < :end")
+    List<Order> paidProductOrders(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
+
     // Dashboard aggregate queries
-    @Query("SELECT COALESCE(SUM(o.actualAmount), 0) FROM Order o WHERE o.orderType <> com.orionkey.constant.OrderType.WALLET_RECHARGE AND (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED) AND o.paidAt >= :since")
+    @Query("SELECT COALESCE(SUM(o.actualAmount), 0) FROM Order o WHERE " + REPORTABLE_SALE + " AND o.paidAt >= :since")
     BigDecimal sumSalesSince(@Param("since") LocalDateTime since);
 
-    @Query("SELECT COUNT(o) FROM Order o WHERE o.orderType <> com.orionkey.constant.OrderType.WALLET_RECHARGE AND (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED) AND o.paidAt >= :since")
+    @Query("SELECT COUNT(o) FROM Order o WHERE " + REPORTABLE_SALE + " AND o.paidAt >= :since")
     long countPaidOrdersSince(@Param("since") LocalDateTime since);
 
-    @Query("SELECT COUNT(o) FROM Order o WHERE o.orderType <> com.orionkey.constant.OrderType.WALLET_RECHARGE AND (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED)")
+    @Query("SELECT COUNT(o) FROM Order o WHERE " + REPORTABLE_SALE)
     long countTotalPaidOrders();
 
     long count();

@@ -130,6 +130,7 @@ public class FinanceTradeService {
     @Transactional public TradeView syncOrder(UUID orderId){
         support.guard();Order order=orders.findById(orderId).orElseThrow(()->bad("来源订单不存在"));
         if(order.getPaidAt()==null || !List.of(OrderStatus.PAID,OrderStatus.DELIVERED).contains(order.getStatus()))throw bad("来源订单尚未付款");
+        if("mock".equals(order.getPaymentMethod()))throw bad("模拟支付不计入财务收入");
         if(order.getOrderType()==com.orionkey.constant.OrderType.WALLET_RECHARGE)throw bad("余额充值不属于商品销售收入");
         if("wallet".equals(order.getPaymentMethod()) && order.getStatus()!=OrderStatus.DELIVERED)throw bad("余额商品订单完成履约后记账");
         var existing=trades.findBySourceOrderId(orderId);FinanceTrade trade;
@@ -137,7 +138,8 @@ public class FinanceTradeService {
         else{
             trade=new FinanceTrade();trade.setSourceOrderId(orderId);trade.setSourceKey("ONLINE:"+orderId);trade.setIdempotencyKey("online:"+orderId);
             trade.setSource(order.getCompanyId()==null?"RETAIL_ONLINE":"COMPANY_ONLINE");trade.setCompanyId(order.getCompanyId());trade.setCompanyName(order.getCompanyName());trade.setCustomerName(order.getEmail());
-            trade.setBusinessDate(order.getPaidAt().toLocalDate());boolean knownIncome=order.getActualAmount()!=null;BigDecimal received=amount(knownIncome?order.getActualAmount():BigDecimal.ZERO,false);
+            trade.setBusinessDate("wallet".equals(order.getPaymentMethod()) && order.getDeliveredAt()!=null
+                    ? order.getDeliveredAt().toLocalDate() : order.getPaidAt().toLocalDate());boolean knownIncome=order.getActualAmount()!=null;BigDecimal received=amount(knownIncome?order.getActualAmount():BigDecimal.ZERO,false);
             trade.setDueAmount(amount(knownIncome?received:order.getTotalAmount()==null?BigDecimal.ZERO:order.getTotalAmount(),false));trade.setReceivedAmount(received);trade.setReceiptFinal(knownIncome);
             List<TradeLine> snapshot=orderItems.findByOrderId(orderId).stream().map(i->new TradeLine(i.getId().toString(),i.getProductId(),i.getSpecId(),i.getProductTitle(),i.getSpecName(),i.getQuantity(),i.getUnitPrice(),null,i.getCompanyQuoteId())).toList();
             trade.setItemsJson(support.json(snapshot));trades.save(trade);
@@ -296,6 +298,8 @@ public class FinanceTradeService {
             try{var row=input.get(i);
                 if(row.sourceOrderId()!=null){validateLinkedInput(row);
                     var order=orders.findById(row.sourceOrderId()).orElseThrow(()->bad("平台来源不存在"));
+                    if(order.getOrderType()==com.orionkey.constant.OrderType.WALLET_RECHARGE || "mock".equals(order.getPaymentMethod())
+                            || ("wallet".equals(order.getPaymentMethod()) && order.getStatus()!=OrderStatus.DELIVERED))throw bad("此订单不能作为商品销售收入");
                     if(row.companyId()==null || !row.companyId().equals(order.getCompanyId()) || order.getPaidAt()==null || !List.of(OrderStatus.PAID,OrderStatus.DELIVERED).contains(order.getStatus()))throw bad("平台来源企业不符或尚未支付");
                     String external=text(row.externalReference(),120,"企业外部单号");var conflict=trades.findByCompanyIdAndExternalReferenceIgnoreCase(row.companyId(),external);
                     if(conflict.isPresent() && !order.getId().equals(conflict.get().getSourceOrderId()))throw bad("企业单号已关联其他交易");

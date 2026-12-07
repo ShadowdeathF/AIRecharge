@@ -219,7 +219,7 @@ export async function downloadRequest(path: string): Promise<Blob> {
   return response.blob()
 }
 
-async function uploadRequest<T>(path: string, formData: FormData): Promise<T> {
+export async function uploadRequest<T>(path: string, formData: FormData): Promise<T> {
   const token = getToken()
   const headers: Record<string, string> = {}
   if (token) {

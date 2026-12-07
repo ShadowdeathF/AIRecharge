@@ -61,7 +61,8 @@ class RemovedFeaturesTests {
         var mvc = MockMvcBuilders.standaloneSetup(
                 new UserController(mock(UserService.class)),
                 new PaymentWebhookController(mock(WebhookService.class)),
-                new OrderController(mock(OrderService.class), mock(DeliverService.class), mock(PaymentService.class)))
+                new OrderController(mock(com.orionkey.service.OrderAccess.class), mock(com.orionkey.service.impl.WebhookServiceImpl.class),
+                        mock(OrderService.class), mock(DeliverService.class), mock(PaymentService.class)))
                 .build();
         mvc.perform(get("/user/points")).andExpect(status().isNotFound());
         mvc.perform(post("/payments/webhook/usdt")).andExpect(status().isNotFound());

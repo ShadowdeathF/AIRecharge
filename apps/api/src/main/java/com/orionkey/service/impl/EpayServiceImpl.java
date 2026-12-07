@@ -46,8 +46,9 @@ public class EpayServiceImpl implements EpayService {
 
     private static String checkoutLink(String value) {
         if (value == null || value.isBlank()) return null;
-        if (value.startsWith("weixin://wxpay/bizpayurl?") || value.startsWith("alipays://platformapi/startapp?")) return value;
-        return https(value).toString();
+        String safe = com.orionkey.utils.PaymentLinks.safe(value);
+        if (safe == null) throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "网关返回了无效支付链接");
+        return safe;
     }
 
     @Override

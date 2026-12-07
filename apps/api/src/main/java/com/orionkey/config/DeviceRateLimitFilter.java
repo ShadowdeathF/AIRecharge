@@ -126,7 +126,8 @@ public class DeviceRateLimitFilter implements Filter {
             if ("/api/orders".equals(path) || "/api/orders/from-cart".equals(path)) {
                 return Category.ORDER;
             }
-            if ("/api/orders/query".equals(path) || "/api/orders/deliver".equals(path)) {
+            if ("/api/orders/query".equals(path) || "/api/orders/deliver".equals(path)
+                    || path.matches("^/api/orders/[^/]+/receipt-email$")) {
                 return Category.QUERY;
             }
             if ("/api/auth/login".equals(path)) {

@@ -56,6 +56,7 @@ public class NotificationService {
     }
 
     @Scheduled(
+            scheduler = "mailScheduler",
             initialDelayString = "${recharge.mail-initial-ms:10000}",
             fixedDelayString = "${recharge.mail-delay-ms:10000}")
     public void dispatch() {
@@ -70,7 +71,9 @@ public class NotificationService {
         if (notice.getNextAttempt() == null || notice.getNextAttempt().isAfter(now)) return;
         notice.setAttempts(notice.getAttempts() + 1);
         try {
-            if (notice.getDeliveryOrderId() != null)
+            if (notice.getEventKey().startsWith("guest-receipt:"))
+                legacyMail.sendReceiptEmail(notice.getDeliveryOrderId());
+            else if (notice.getDeliveryOrderId() != null)
                 legacyMail.sendDeliveryEmail(notice.getDeliveryOrderId());
             else if (notice.getEventKey().startsWith("invoice-issued:")) {
                 UUID invoiceId =

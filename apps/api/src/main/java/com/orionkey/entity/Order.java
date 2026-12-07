@@ -112,4 +112,7 @@ public class Order extends BaseEntity {
     private String usdtTxId;
 
     private LocalDateTime fulfillmentCheckAt;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String guestReceiptSalt;
 }

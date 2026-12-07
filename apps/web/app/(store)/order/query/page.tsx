@@ -5,8 +5,9 @@ import Link from "next/link"
 import { Search, Copy, Download, FileText, CheckCircle2, X, Clock, HelpCircle, ExternalLink } from "lucide-react"
 import { toast } from "sonner"
 import { useLocale, useSiteConfig } from "@/lib/context"
-import { orderApi, withMockFallback } from "@/services/api"
-import { mockQueryOrders, mockDeliver } from "@/lib/mock-data"
+import { GuestReceiptRecovery } from "@/components/store/guest-receipt-recovery"
+import { captureGuestReceipt, isReceiptOrderId } from "@/lib/guest-receipt"
+import { orderApi } from "@/services/api"
 import { OrderStatusBadge } from "@/components/shared/order-status-badge"
 import { PaymentIcon, getPaymentLabel } from "@/components/shared/payment-icon"
 import type { OrderBrief, DeliverResult } from "@/types"
@@ -34,6 +35,7 @@ export default function OrderQueryPage() {
   useEffect(() => {
     if (initRef.current) return
     initRef.current = true
+    captureGuestReceipt()
 
     let recent: RecentQuery[] = []
     try {
@@ -71,20 +73,14 @@ export default function OrderQueryPage() {
         ? { emails: [trimmed] }
         : { order_ids: [trimmed] }
 
-      const found = await withMockFallback(
-        () => orderApi.query(queryParams),
-        () => mockQueryOrders(queryParams)
-      )
+      const found = await orderApi.query(queryParams)
 
       // Auto-deliver: PAID 触发发货分配卡密，DELIVERED 幂等返回已分配卡密
       let finalOrders = found
       let finalDeliver: Awaited<ReturnType<typeof orderApi.deliver>> = []
-      const deliverableIds = found.filter(o => o.status === "PAID" || o.status === "DELIVERED").map(o => o.id)
+      const deliverableIds = found.filter(o => o.order_type !== "WALLET_RECHARGE" && (o.status === "PAID" || o.status === "DELIVERED")).map(o => o.id)
       if (deliverableIds.length > 0) {
-        finalDeliver = await withMockFallback(
-          () => orderApi.deliver({ order_ids: deliverableIds }),
-          () => mockDeliver(deliverableIds)
-        )
+        finalDeliver = await orderApi.deliver({ order_ids: deliverableIds })
         // deliver 可能将 PAID 变为 DELIVERED，同步更新状态
         const statusMap = new Map(finalDeliver.map(d => [d.order_id, d.status]))
         finalOrders = found.map(o => {
@@ -108,8 +104,8 @@ export default function OrderQueryPage() {
         })
       }
 
-    } catch {
-      // fallback already handled by withMockFallback
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "查询失败")
     } finally {
       setSearched(true)
       setIsSearching(false)
@@ -236,6 +232,8 @@ export default function OrderQueryPage() {
         </div>
       </div>
 
+      {isReceiptOrderId(queryValue.trim()) && !isSearching && orders.length===0 && <GuestReceiptRecovery key={queryValue} orderId={queryValue.trim()}/>}
+
       {/* Results — 有查询结果时优先展示在最近订单上方 */}
       {isSearching && (
         <div className="flex items-center justify-center py-12">
@@ -316,6 +314,8 @@ export default function OrderQueryPage() {
               </Link>
             )}
 
+            {order.has_recharge_tasks && <Link className="block text-primary underline" href={"/my/recharge-tasks?order_id="+order.id}>查看授权与充值进度</Link>}
+            {order.order_type==="WALLET_RECHARGE" && <Link className="block text-primary" href="/my/account">查看余额与到账记录</Link>}
             {/* Card Keys */}
             {deliver && deliver.groups.length > 0 && (
               <>

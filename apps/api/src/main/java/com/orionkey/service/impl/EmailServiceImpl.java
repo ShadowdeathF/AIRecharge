@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 public class EmailServiceImpl implements EmailService {
 
     private final JavaMailSender mailSender;
+    private final com.orionkey.service.GuestReceiptService receipts;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final CardKeyRepository cardKeyRepository;
@@ -36,9 +37,6 @@ public class EmailServiceImpl implements EmailService {
 
     @Value("${mail.enabled:false}")
     private boolean mailEnabled;
-
-    @Value("${mail.site-url:https://orionkey.shop}")
-    private String siteUrl;
 
     @Value("${spring.mail.username:}")
     private String fromAddress;
@@ -86,12 +84,22 @@ public class EmailServiceImpl implements EmailService {
         }
     }
 
+    @Override
+    public void sendReceiptEmail(UUID orderId) {
+        var order=orderRepository.findById(orderId).orElseThrow();
+        if(order.getUserId()!=null || order.getEmail()==null || order.getEmail().isBlank()) return;
+        org.springframework.mail.SimpleMailMessage message=new org.springframework.mail.SimpleMailMessage();
+        message.setFrom(fromAddress); message.setTo(order.getEmail()); message.setSubject("游客订单收据");
+        message.setText("使用以下专属链接查看订单。请妥善保管此邮件。\n"+receipts.link(orderId));
+        mailSender.send(message);
+    }
+
     private String buildHtml(Order order, Map<UUID, OrderItem> itemMap,
                              Map<UUID, List<CardKey>> grouped, String siteName) {
         UUID orderId = order.getId();
         BigDecimal amount = order.getActualAmount() != null ? order.getActualAmount() : order.getTotalAmount();
         LocalDateTime createdAt = order.getCreatedAt();
-        String orderUrl = siteUrl + "/order/query?orderId=" + orderId;
+        String orderUrl = receipts.link(orderId);
 
         StringBuilder sb = new StringBuilder();
         sb.append("<!DOCTYPE html>");

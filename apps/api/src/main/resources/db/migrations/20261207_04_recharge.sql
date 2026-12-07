@@ -9,7 +9,8 @@ ALTER TABLE product_specs ADD COLUMN IF NOT EXISTS fulfillment_mode varchar(255)
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS fulfillment_mode varchar(255),
  ADD COLUMN IF NOT EXISTS provider_code varchar(255), ADD COLUMN IF NOT EXISTS upstream_product varchar(255),
  ADD COLUMN IF NOT EXISTS upstream_plan varchar(255);
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_check_at timestamp;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_check_at timestamp,
+ ADD COLUMN IF NOT EXISTS guest_receipt_salt varchar(255);
 ALTER TABLE card_keys ADD COLUMN IF NOT EXISTS provider_code varchar(255),
  ADD COLUMN IF NOT EXISTS provider_fingerprint varchar(64);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_card_provider_fingerprint ON card_keys(provider_fingerprint);

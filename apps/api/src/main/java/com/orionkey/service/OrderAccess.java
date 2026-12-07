@@ -16,6 +16,7 @@ import java.util.*;
 public class OrderAccess {
     private final OrderRepository orders;
     private final HttpServletRequest request;
+    private final GuestReceiptService receipts;
 
     public void require(UUID id) {
         Order order = orders.findById(id).orElseThrow(this::missing);
@@ -23,6 +24,7 @@ public class OrderAccess {
     }
 
     public Map<String,Object> scopedQuery(Map<String,Object> body) {
+        requireSingleReceipt(body);
         Set<UUID> visible = new LinkedHashSet<>();
         for (String value : values(body, "order_ids")) {
             UUID id = orderId(value);
@@ -38,7 +40,13 @@ public class OrderAccess {
     }
 
     public void requireBatch(Map<String,Object> body) {
+        requireSingleReceipt(body);
         for (String id : values(body, "order_ids")) require(orderId(id));
+    }
+
+    private void requireSingleReceipt(Map<String,Object> body) {
+        if (request.getHeader("X-Order-Receipt")!=null &&
+                (values(body,"order_ids").size()!=1 || !values(body,"emails").isEmpty())) throw missing();
     }
 
     private List<String> values(Map<String,Object> body, String key) {
@@ -56,6 +64,8 @@ public class OrderAccess {
     }
 
     private boolean owned(Order order, boolean exactId) {
+        String receipt=request.getHeader("X-Order-Receipt");
+        if(receipt!=null) return exactId && receipts.matches(order,receipt);
         if (order.getUserId() != null) return order.getUserId().equals(RequestContext.getUserId());
         // Historical guest purchases without a session retain their exact-order-number receipt.
         String token = order.getSessionToken();

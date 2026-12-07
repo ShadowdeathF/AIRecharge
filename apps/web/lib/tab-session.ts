@@ -1,3 +1,5 @@
+import { clearGuestReceipts } from "./guest-receipt"
+
 // Identity belongs to a page session; appearance and language remain browser preferences.
 const keys = { auth: "auth_token", profile: "userProfile", guest: "session_token" } as const
 let initialized = false
@@ -21,10 +23,10 @@ export function setAuthToken(token: string) {
   if (previous && previous !== token) version++
   current?.setItem(keys.auth, token)
 }
-export function clearAuthToken() { version++; const current = storage(); current?.removeItem(keys.auth); current?.removeItem(keys.profile) }
+export function clearAuthToken() { clearGuestReceipts(); version++; const current = storage(); current?.removeItem(keys.auth); current?.removeItem(keys.profile) }
 export function getGuestToken(): string | null { return storage()?.getItem(keys.guest) ?? null }
 export function setGuestToken(token: string) { storage()?.setItem(keys.guest, token) }
-export function clearGuestToken() { version++; storage()?.removeItem(keys.guest) }
+export function clearGuestToken() { clearGuestReceipts(); version++; storage()?.removeItem(keys.guest) }
 export function getSessionOwner(): string { return `${getSessionVersion()}:${getAuthToken() || "guest"}:${getGuestToken() || ""}` }
 
 export function getStoredUser<T>(): T | null {

@@ -85,67 +85,51 @@ public class EpayServiceImpl implements EpayService {
 
         String url = gateway(config.apiUrl()) + "mapi.php";
 
-        // 带重试的网络调用（最多重试 2 次，间隔 1 秒）
-        int maxRetries = 2;
-        Exception lastException = null;
+        try {
+            ResponseEntity<String> response = restTemplate.postForEntity(url, request, String.class);
+            String responseBody = response.getBody();
 
-        for (int attempt = 0; attempt <= maxRetries; attempt++) {
-            try {
-                if (attempt > 0) {
-                    log.info("Epay API retry attempt {}/{}", attempt, maxRetries);
-                    Thread.sleep(1000);
-                }
-
-                ResponseEntity<String> response = restTemplate.postForEntity(url, request, String.class);
-                String responseBody = response.getBody();
-
-                if (responseBody == null || responseBody.isBlank()) {
-                    log.error("Epay API returned null/empty body");
-                    throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：响应为空");
-                }
-
-
-                Map<String, Object> body;
-                try {
-                    body = objectMapper.readValue(responseBody, new TypeReference<>() {});
-                } catch (Exception parseEx) {
-                    throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：响应格式异常");
-                }
-
-                int code = body.get("code") instanceof Number n ? n.intValue() : -1;
-                String msg = body.get("msg") != null ? body.get("msg").toString() : "";
-                String tradeNo = body.get("trade_no") != null ? body.get("trade_no").toString() : "";
-                String payUrl = body.get("payurl") != null ? body.get("payurl").toString() : null;
-                String qrcode = body.get("qrcode") != null ? body.get("qrcode").toString() : null;
-                String urlscheme = body.get("urlscheme") != null ? body.get("urlscheme").toString() : null;
-
-
-                if (code != 1) {
-                    // 业务错误不重试
-                    log.error("Epay API error: code={}, msg={}", code, msg);
-                    throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：" + msg);
-                }
-
-                String resultQrcode = checkoutLink(qrcode != null ? qrcode : urlscheme);
-
-                // 网关未返回 payUrl 且为移动端请求时，将 qrcode（收银台页面 URL）作为 H5 跳转入口
-                String effectivePayUrl = checkoutLink(payUrl);
-                if (effectivePayUrl == null && device != null && !"pc".equals(device) && resultQrcode != null) {
-                    effectivePayUrl = resultQrcode;
-                }
-
-                return new EpayResult(code, msg, tradeNo, effectivePayUrl, resultQrcode);
-
-            } catch (BusinessException e) {
-                throw e; // 业务异常直接抛出，不重试
-            } catch (Exception e) {
-                lastException = e;
-                log.warn("Epay API attempt {} failed: {}", attempt + 1, e.getMessage());
+            if (responseBody == null || responseBody.isBlank()) {
+                log.error("Epay API returned null/empty body");
+                throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：响应为空");
             }
-        }
 
-        log.error("Epay API call failed after {} retries", maxRetries + 1, lastException);
-        throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：网络超时，请重试");
+            Map<String, Object> body;
+            try {
+                body = objectMapper.readValue(responseBody, new TypeReference<>() {});
+            } catch (Exception parseEx) {
+                throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：响应格式异常");
+            }
+
+            int code = body.get("code") instanceof Number n ? n.intValue() : -1;
+
+            String tradeNo = body.get("trade_no") != null ? body.get("trade_no").toString() : "";
+            String payUrl = body.get("payurl") != null ? body.get("payurl").toString() : null;
+            String qrcode = body.get("qrcode") != null ? body.get("qrcode").toString() : null;
+            String urlscheme = body.get("urlscheme") != null ? body.get("urlscheme").toString() : null;
+
+            if (code != 1) {
+                // 业务错误不重试
+                log.warn("Epay rejected merchant order {} with code {}", outTradeNo, code);
+                throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付渠道拒绝创建该订单，请核对原订单");
+            }
+
+            String resultQrcode = checkoutLink(qrcode != null ? qrcode : urlscheme);
+
+            // 网关未返回 payUrl 且为移动端请求时，将 qrcode（收银台页面 URL）作为 H5 跳转入口
+            String effectivePayUrl = checkoutLink(payUrl);
+            if (effectivePayUrl == null && device != null && !"pc".equals(device) && resultQrcode != null) {
+                effectivePayUrl = resultQrcode;
+            }
+
+            return new EpayResult(code, "", tradeNo, effectivePayUrl, resultQrcode);
+
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("Epay response unavailable: order={}, cause={}", outTradeNo, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付响应未确认，请查询原订单");
+        }
     }
 
     @Override

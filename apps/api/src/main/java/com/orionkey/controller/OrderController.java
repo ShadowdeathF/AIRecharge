@@ -92,6 +92,7 @@ public class OrderController {
     public ApiResponse<?> repayOrder(@PathVariable UUID id,
                                      @RequestBody(required = false) Map<String, String> body) {
         access.require(id);
+        confirmations.refresh(id);
         String device = body != null ? body.get("device") : null;
         return ApiResponse.success(paymentService.repay(id, device, RequestContext.getUserId()));
     }

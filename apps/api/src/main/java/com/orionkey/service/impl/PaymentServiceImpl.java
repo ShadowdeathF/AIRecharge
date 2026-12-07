@@ -239,13 +239,15 @@ public class PaymentServiceImpl implements PaymentService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "操作过于频繁，请稍后再试");
         }
 
-        // 清除旧支付信息，跳过幂等缓存
+        // Preserve the original gateway trade and reuse its existing checkout link.
+        if (PaymentLinks.safe(order.getPaymentUrl()) != null || PaymentLinks.safe(order.getQrcodeUrl()) != null) {
+            return buildResult(order);
+        }
+        if (order.getEpayTradeNo() != null && !order.getEpayTradeNo().isBlank()) {
+            throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "网关已受理原订单，请刷新支付状态或联系售后");
+        }
         order.setPaymentUrl(null);
         order.setQrcodeUrl(null);
-        order.setEpayTradeNo(null);
-        orderRepository.save(order);
-
-        // 重新创建支付
         return createPayment(order.getId(), order.getPaymentMethod(), order.getActualAmount(), device);
     }
 

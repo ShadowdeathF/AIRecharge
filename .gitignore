@@ -53,3 +53,5 @@ uploads/
 
 # Isolated feature workspaces
 .worktrees/
+
+/.codex-attachments/

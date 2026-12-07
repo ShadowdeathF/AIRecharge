@@ -69,7 +69,7 @@ class InvoiceIntegrationTests {
     @Test void adminEndpointsRejectCustomersAndPrivateRecordsStayWithTheirOwner() throws Exception {
         Order order=paid("alipay");
         var row=service.apply(order.getUserId(),order.getId(),"NORMAL",details);
-        String stranger="Bearer " + jwt.generateToken(UUID.randomUUID(),"other","USER");
+        String stranger="Bearer " + jwt.generateToken(com.orionkey.TestCustomer.save(users).getId(),"other","USER");
         mvc.perform(get("/user/invoices")).andExpect(status().isUnauthorized());
         mvc.perform(get("/admin/invoices/export").header("Authorization",stranger)).andExpect(status().isForbidden());
         mvc.perform(get("/user/invoices").header("Authorization",stranger)).andExpect(status().isOk())

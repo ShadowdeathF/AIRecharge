@@ -390,8 +390,8 @@ public class OrderServiceImpl implements OrderService {
         result.put("invoice_requested", order.isInvoiceRequested());
         result.put("order_type", order.getOrderType());
         if (order.getStatus() == OrderStatus.PENDING) {
-            result.put("pay_url", order.getPaymentUrl());
-            result.put("qrcode_url", order.getQrcodeUrl());
+            result.put("pay_url", com.orionkey.utils.PaymentLinks.safe(order.getPaymentUrl()));
+            result.put("qrcode_url", com.orionkey.utils.PaymentLinks.safe(order.getQrcodeUrl()));
         }
         result.put("mock_payment", mockPayments.isEnabled()
                 && MockPaymentService.CHANNEL_CODE.equals(order.getPaymentMethod()));

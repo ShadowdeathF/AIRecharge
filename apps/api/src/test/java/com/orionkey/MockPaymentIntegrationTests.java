@@ -41,6 +41,7 @@ class MockPaymentIntegrationTests {
     @Autowired EntityManager em;
     @Autowired OrderRepository orders;
     @Autowired JwtUtils jwt;
+    @Autowired com.orionkey.repository.UserRepository users;
     @Autowired ApplicationEvents events;
 
     private Product product;
@@ -107,13 +108,13 @@ class MockPaymentIntegrationTests {
     @Test
     void accountOrderRequiresItsOwnAccountEvenWhenGuestTokenMatches() throws Exception {
         Order order = pendingOrder();
-        UUID owner = UUID.randomUUID();
+        UUID owner = TestCustomer.save(users).getId();
         order.setUserId(owner);
         mvc.perform(post("/orders/" + order.getId() + "/mock-pay")
                         .header("X-Session-Token", order.getSessionToken()))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/orders/" + order.getId() + "/mock-pay")
-                        .header("Authorization", "Bearer " + jwt.generateToken(UUID.randomUUID(), "other", "USER")))
+                        .header("Authorization", "Bearer " + jwt.generateToken(TestCustomer.save(users).getId(), "other", "USER")))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/orders/" + order.getId() + "/mock-pay")
                         .header("Authorization", "Bearer " + jwt.generateToken(owner, "owner", "USER")))

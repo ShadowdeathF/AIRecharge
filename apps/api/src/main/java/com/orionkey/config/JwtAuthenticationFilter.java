@@ -50,18 +50,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     String username = claims.get("username", String.class);
                     String role = claims.get("role", String.class);
 
-                    // 管理员请求：必须校验数据库中用户状态和角色
-                    String path = request.getRequestURI();
-                    if ("ADMIN".equals(role) && path.startsWith("/api/admin")) {
-                        User user = userRepository.findById(userId).orElse(null);
-                        if (user == null || user.getIsDeleted() == 1
-                                || !user.getRole().name().equals(role)) {
-                            log.warn("Admin JWT verification failed: userId={}, dbExists={}, dbDeleted={}, dbRole={}",
-                                    userId, user != null, user != null ? user.getIsDeleted() : "N/A",
-                                    user != null ? user.getRole() : "N/A");
-                            rejectRequest(response, "身份验证失败，请重新登录");
-                            return;
-                        }
+                    User user = userRepository.findById(userId).orElse(null);
+                    if (user == null || user.getIsDeleted() == 1 || !user.getRole().name().equals(role)) {
+                        rejectRequest(response, "身份验证失败，请重新登录");
+                        return;
                     }
 
                     RequestContext.set(new RequestContext.UserInfo(userId, username, role));

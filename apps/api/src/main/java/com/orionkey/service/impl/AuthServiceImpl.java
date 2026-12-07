@@ -109,6 +109,10 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS, "用户名或密码错误");
         }
 
+        if (passwordEncoder.upgradeEncoding(user.getPasswordHash())) {
+            user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+        }
+
         // 登录成功：重置失败计数和锁定状态
         if (user.getFailedLoginAttempts() > 0 || user.getLockUntil() != null) {
             user.setFailedLoginAttempts(0);

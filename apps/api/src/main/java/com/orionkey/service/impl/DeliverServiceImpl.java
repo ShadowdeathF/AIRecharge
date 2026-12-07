@@ -26,6 +26,7 @@ public class DeliverServiceImpl implements DeliverService {
     private final CardKeyRepository cardKeyRepository;
     private final com.orionkey.recharge.NotificationService notices;
     private final com.orionkey.recharge.RechargeWorkflow recharge;
+    private final com.orionkey.recharge.RechargeTasks tasks;
     private final org.springframework.context.ApplicationEventPublisher financeEvents;
 
     @Override
@@ -55,12 +56,14 @@ public class DeliverServiceImpl implements DeliverService {
         // Sort by createdAt desc
         orders.sort((a, b) -> b.getCreatedAt().compareTo(a.getCreatedAt()));
 
+        Set<UUID> taskOrders = tasks.ordersWithTasks(orderIds);
         return orders.stream().map(o -> {
             Map<String, Object> map = new LinkedHashMap<>();
             map.put("id", o.getId());
             map.put("total_amount", o.getTotalAmount());
             map.put("actual_amount", o.getActualAmount());
             map.put("status", o.getStatus().name());
+            map.put("has_recharge_tasks", taskOrders.contains(o.getId()));
             map.put("order_type", o.getOrderType().name());
             map.put("payment_method", o.getPaymentMethod());
             map.put("created_at", o.getCreatedAt());

@@ -2,6 +2,7 @@ package com.orionkey.recharge;
 
 import jakarta.persistence.LockModeType;
 
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.*;
 
@@ -15,16 +16,19 @@ public interface RechargeTasks extends JpaRepository<RechargeTask, UUID> {
 
     List<RechargeTask> findByOrderIdOrderByCreatedAtAsc(UUID orderId);
 
+    @Query("select distinct t.orderId from RechargeTask t where t.orderId in :ids")
+    Set<UUID> ordersWithTasks(Collection<UUID> ids);
+
     @Query(
             "select t from RechargeTask t where t.userId=:user and (cast(:orderId as uuid) is null"
-                    + " or t.orderId=:orderId) order by t.createdAt desc")
-    List<RechargeTask> mine(UUID user, UUID orderId, Pageable limit);
+                    + " or t.orderId=:orderId) and (cast(:state as string) is null or t.status=:state) order by t.createdAt desc,t.id desc")
+    Page<RechargeTask> mine(UUID user, UUID orderId, String state, Pageable limit);
 
     @Query(
             "select t from RechargeTask t where (cast(:state as string) is null or t.status=:state)"
                 + " and (cast(:orderId as uuid) is null or t.orderId=:orderId) order by t.createdAt"
-                + " desc")
-    List<RechargeTask> search(String state, UUID orderId, Pageable limit);
+                + " desc,t.id desc")
+    Page<RechargeTask> search(String state, UUID orderId, Pageable limit);
 
     @Query("select t.id from RechargeTask t where t.nextPoll<=:now order by t.nextPoll,t.id")
     List<UUID> due(LocalDateTime now, Pageable limit);

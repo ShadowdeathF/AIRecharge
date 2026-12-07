@@ -23,9 +23,18 @@ class OrderReceiptAccessTests {
     @Autowired MockMvc mvc;
     @Autowired OrderRepository orders;
     @Autowired JwtUtils jwt;
+    @Autowired com.orionkey.repository.UserRepository users;
+
+    @Test void disabledCustomerCannotUseAnExistingToken() throws Exception {
+        var user = TestCustomer.save(users);
+        String token = jwt.generateToken(user.getId(), user.getUsername(), "USER");
+        user.setIsDeleted(1);
+        users.saveAndFlush(user);
+        mvc.perform(get("/wallet").header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
+    }
 
     @Test void emailSearchAndEveryReceiptOperationRespectOwnership() throws Exception {
-        UUID owner = UUID.randomUUID();
+        UUID owner = TestCustomer.save(users).getId();
         Order order = new Order();
         order.setUserId(owner);
         order.setEmail("receipt@example.invalid");
@@ -34,7 +43,7 @@ class OrderReceiptAccessTests {
         order.setExpiresAt(LocalDateTime.now().plusMinutes(10));
         order.setPaymentMethod("mock");
         orders.saveAndFlush(order);
-        String other = "Bearer " + jwt.generateToken(UUID.randomUUID(),"other","USER");
+        String other = "Bearer " + jwt.generateToken(TestCustomer.save(users).getId(), "other","USER");
         String url = "/orders/"+order.getId();
         String byId = "{\"order_ids\":[\""+order.getId()+"\"]}";
         for (var request : java.util.List.of(get(url+"/status"), get(url+"/export"),post(url+"/repay"),post(url+"/refresh"),

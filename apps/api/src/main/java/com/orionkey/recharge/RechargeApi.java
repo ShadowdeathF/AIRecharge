@@ -29,13 +29,12 @@ public class RechargeApi {
 
     @GetMapping("/user/recharge-tasks")
     public ApiResponse<?> mine(
+            @RequestParam(required = false) String status,
             @RequestParam(name = "order_id", required = false) UUID order,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "100") int size) {
-        return ApiResponse.success(
-                tasks.mine(RequestContext.getUserId(), order, limit(page, size)).stream()
-                        .map(this::view)
-                        .toList());
+        var results = tasks.mine(RequestContext.getUserId(), order, status, limit(page, size));
+        return ApiResponse.success(com.orionkey.common.PageResult.of(results, results.map(this::view).getContent()));
     }
 
     @PostMapping("/user/recharge-tasks/{id}/authorize")
@@ -62,8 +61,8 @@ public class RechargeApi {
             @RequestParam(name = "order_id", required = false) UUID order,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "100") int size) {
-        return ApiResponse.success(
-                tasks.search(status, order, limit(page, size)).stream().map(this::view).toList());
+        var results = tasks.search(status, order, limit(page, size));
+        return ApiResponse.success(com.orionkey.common.PageResult.of(results, results.map(this::view).getContent()));
     }
 
     private PageRequest limit(int page, int size) {
@@ -84,9 +83,7 @@ public class RechargeApi {
         m.put("provider_code", t.getProviderCode());
         m.put("is_mock", "MOCK".equals(t.getProviderCode()));
         m.put("status", t.getStatus());
-        m.put(
-                "payment_state",
-                "DELIVERED".equals(order.getStatus().name()) ? "PAID" : order.getStatus().name());
+        m.put("payment_state", order.paymentState());
         m.put("upstream_payment_state", t.getUpstreamPaymentState());
         m.put("upstream_task_id", t.getUpstreamId());
         m.put("entitlement_state", t.getEntitlementState());

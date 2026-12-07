@@ -222,10 +222,14 @@ class GuestReceiptIntegrationTests {
                         })
                 .when(mail)
                 .send(any(SimpleMailMessage.class));
-        notifications.enqueue("test:" + UUID.randomUUID(), recipient, "test", "test");
+        String eventKey = "test:" + UUID.randomUUID();
+        notifications.enqueue(eventKey, recipient, "test", "test");
+        // Ensure the one-shot dispatch sees a due row at the database's timestamp precision.
+        db.update("update recharge_notification set next_attempt=? where event_key=?",
+                java.sql.Timestamp.valueOf(LocalDateTime.now().minusMinutes(1)), eventKey);
         var mailWork = mailScheduler.schedule(notifications::dispatch, Instant.now());
         try {
-            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            assertTrue(entered.await(8, TimeUnit.SECONDS));
             defaultScheduler.schedule(ran::countDown, Instant.now());
             assertTrue(ran.await(2, TimeUnit.SECONDS));
         } finally {

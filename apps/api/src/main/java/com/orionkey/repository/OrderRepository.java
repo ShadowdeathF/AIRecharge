@@ -34,6 +34,9 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     Page<Order> findByUserIdAndStatusOrderByCreatedAtDesc(UUID userId, OrderStatus status, Pageable pageable);
 
+    @Query("select o from Order o where o.userId=:owner and exists (select t.id from RechargeTask t where t.orderId=o.id and t.status in :states) order by o.createdAt desc")
+    Page<Order> findMyFulfillmentOrders(@Param("owner") UUID owner, @Param("states") List<String> states, Pageable pageable);
+
     List<Order> findByEmailInOrderByCreatedAtDesc(List<String> emails);
 
     List<Order> findByIdIn(List<UUID> ids);

@@ -112,6 +112,10 @@ public class OrderServiceImpl implements OrderService {
         order.setStatus(OrderStatus.PENDING);
         order.setOrderType(OrderType.DIRECT);
         order.setPaymentMethod(paymentMethod);
+        if (Boolean.TRUE.equals(req.get("invoice_requested"))) {
+            if (userId == null || "wallet".equals(paymentMethod)) throw new BusinessException(ErrorCode.BAD_REQUEST,"商品开票需要登录并使用外部支付渠道");
+            order.setInvoiceRequested(true);
+        }
         order.setExpiresAt(LocalDateTime.now().plusMinutes(expireMinutes));
         order.setIdempotencyKey(idempotencyKey);
         order.setClientIp(clientIp);
@@ -198,6 +202,10 @@ public class OrderServiceImpl implements OrderService {
         order.setStatus(OrderStatus.PENDING);
         order.setOrderType(OrderType.CART);
         order.setPaymentMethod(paymentMethod);
+        if (Boolean.TRUE.equals(req.get("invoice_requested"))) {
+            if (userId == null || "wallet".equals(paymentMethod)) throw new BusinessException(ErrorCode.BAD_REQUEST,"商品开票需要登录并使用外部支付渠道");
+            order.setInvoiceRequested(true);
+        }
         order.setExpiresAt(LocalDateTime.now().plusMinutes(expireMinutes));
         order.setIdempotencyKey(idempotencyKey);
         order.setClientIp(clientIp);
@@ -284,6 +292,9 @@ public class OrderServiceImpl implements OrderService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("order_id", order.getId());
         result.put("status", order.getStatus().name());
+        result.put("payment_state", order.paymentState());
+        result.put("payment_method", order.getPaymentMethod());
+        result.put("invoice_requested", order.isInvoiceRequested());
         result.put("order_type", order.getOrderType());
         if (order.getStatus() == OrderStatus.PENDING) {
             result.put("pay_url", order.getPaymentUrl());
@@ -373,6 +384,7 @@ public class OrderServiceImpl implements OrderService {
         map.put("company_id", o.getCompanyId());
         map.put("company_name", o.getCompanyName());
         map.put("status", o.getStatus().name());
+        map.put("payment_state",o.paymentState());
         map.put("order_type", o.getOrderType().name());
         map.put("payment_method", o.getPaymentMethod());
         map.put("created_at", o.getCreatedAt());

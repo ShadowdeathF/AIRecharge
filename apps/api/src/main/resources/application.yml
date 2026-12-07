@@ -51,7 +51,7 @@ spring:
 
 # JWT
 jwt:
-  secret: ${JWT_SECRET:orion-key-dev-secret-key-must-be-at-least-256-bits-long-for-hs256}
+  secret: ${JWT_SECRET}
   expiration: 86400000  # 24 hours
 
 # Security

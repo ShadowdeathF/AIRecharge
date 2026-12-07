@@ -55,7 +55,12 @@ public class UserServiceImpl implements UserService {
     public PageResult<?> getOrders(UUID userId, String status, int page, int pageSize) {
         PageRequest pageable = PageRequest.of(page - 1, pageSize);
         Page<Order> orderPage;
-        if (status != null) {
+        var taskFilters = Map.of("WAIT_AUTHORIZATION",java.util.List.of("WAIT_AUTHORIZATION"),
+                "IN_PROGRESS",java.util.List.of("CHECKING","QUEUED","PROCESSING","VERIFYING","ENTITLEMENT_PENDING"),
+                "EXCEPTION",java.util.List.of("FAILED","MANUAL_REVIEW"));
+        if (status != null && taskFilters.containsKey(status)) {
+            orderPage = orderRepository.findMyFulfillmentOrders(userId,taskFilters.get(status),pageable);
+        } else if (status != null) {
             OrderStatus os;
             try {
                 os = OrderStatus.valueOf(status);
@@ -66,15 +71,6 @@ public class UserServiceImpl implements UserService {
                     userId, os, pageable);
         } else {
             orderPage = orderRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable);
-        }
-
-        // 主动过期检查：PENDING 且已超时的订单标记为 EXPIRED（与 queryOrders 逻辑一致）
-        LocalDateTime now = LocalDateTime.now();
-        for (Order o : orderPage.getContent()) {
-            if (o.getStatus() == OrderStatus.PENDING && o.getExpiresAt().isBefore(now)) {
-                o.setStatus(OrderStatus.EXPIRED);
-                orderRepository.save(o);
-            }
         }
 
         var list = orderPage.getContent().stream().map(this::toOrderBrief).toList();
@@ -89,6 +85,7 @@ public class UserServiceImpl implements UserService {
         map.put("total_amount", o.getTotalAmount());
         map.put("actual_amount", o.getActualAmount());
         map.put("status", o.getStatus().name());
+        map.put("payment_state",o.paymentState());
         map.put("order_type", o.getOrderType().name());
         map.put("payment_method", o.getPaymentMethod());
         map.put("created_at", o.getCreatedAt());

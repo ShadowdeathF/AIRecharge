@@ -1,0 +1,69 @@
+package com.orionkey.service;
+
+import com.orionkey.constant.ErrorCode;
+import com.orionkey.context.RequestContext;
+import com.orionkey.entity.Order;
+import com.orionkey.exception.BusinessException;
+import com.orionkey.repository.OrderRepository;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class OrderAccess {
+    private final OrderRepository orders;
+    private final HttpServletRequest request;
+
+    public void require(UUID id) {
+        Order order = orders.findById(id).orElseThrow(this::missing);
+        if (!owned(order, true)) throw missing();
+    }
+
+    public Map<String,Object> scopedQuery(Map<String,Object> body) {
+        Set<UUID> visible = new LinkedHashSet<>();
+        for (String value : values(body, "order_ids")) {
+            UUID id = orderId(value);
+            orders.findById(id).filter(o -> owned(o, true)).ifPresent(o -> visible.add(o.getId()));
+        }
+        List<String> emails = values(body, "emails");
+        if (!emails.isEmpty()) {
+            orders.findByEmailInOrderByCreatedAtDesc(emails).stream().filter(o -> owned(o, false))
+                    .forEach(o -> visible.add(o.getId()));
+        }
+        if (visible.isEmpty()) throw missing();
+        return Map.of("order_ids", visible.stream().map(UUID::toString).toList());
+    }
+
+    public void requireBatch(Map<String,Object> body) {
+        for (String id : values(body, "order_ids")) require(orderId(id));
+    }
+
+    private List<String> values(Map<String,Object> body, String key) {
+        Object value = body.get(key);
+        if (value == null) return List.of();
+        if (!(value instanceof List<?> list) || list.size() > 100 || list.stream().anyMatch(v -> !(v instanceof String))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "查询条件无效");
+        }
+        return list.stream().map(String.class::cast).toList();
+    }
+
+    private UUID orderId(String raw) {
+        try { return UUID.fromString(raw); }
+        catch (IllegalArgumentException invalid) { throw missing(); }
+    }
+
+    private boolean owned(Order order, boolean exactId) {
+        if (order.getUserId() != null) return order.getUserId().equals(RequestContext.getUserId());
+        // Historical guest purchases without a session retain their exact-order-number receipt.
+        String token = order.getSessionToken();
+        if (token == null || token.isBlank()) return exactId;
+        return token.equals(request.getHeader("X-Session-Token"));
+    }
+
+    private BusinessException missing() {
+        return new BusinessException(ErrorCode.ORDER_NOT_FOUND, "未找到属于当前账户或访客会话的订单");
+    }
+}

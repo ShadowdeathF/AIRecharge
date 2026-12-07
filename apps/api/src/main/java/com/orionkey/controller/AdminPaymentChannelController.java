@@ -16,6 +16,18 @@ public class AdminPaymentChannelController {
 
     private final AdminPaymentChannelService adminPaymentChannelService;
 
+    private final com.orionkey.repository.WebhookEventRepository events;
+
+    public record Callback(UUID orderId, String channel, String reference, String result, java.time.LocalDateTime receivedAt) {}
+
+    @GetMapping("/callbacks")
+    public ApiResponse<?> callbacks(@RequestParam(defaultValue="1") int page) {
+        if (page < 1) throw new com.orionkey.exception.BusinessException(com.orionkey.constant.ErrorCode.BAD_REQUEST,"页码无效");
+        var rows = events.findAll(org.springframework.data.domain.PageRequest.of(page-1,50,org.springframework.data.domain.Sort.by("createdAt").descending()));
+        return ApiResponse.success(com.orionkey.common.PageResult.of(rows, rows.stream().map(e ->
+                new Callback(e.getOrderId(),e.getChannelCode(),e.getEventId(),e.getProcessResult(),e.getCreatedAt())).toList()));
+    }
+
     @GetMapping
     public ApiResponse<?> listChannels() {
         return ApiResponse.success(adminPaymentChannelService.listChannels());

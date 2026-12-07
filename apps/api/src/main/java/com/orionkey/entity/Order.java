@@ -42,6 +42,19 @@ public class Order extends BaseEntity {
     @Column(nullable = false)
     private OrderType orderType;
 
+    /** Public payment state, independent of CDK delivery and upstream entitlements. */
+    public String paymentState() {
+        return switch (status) {
+            case PENDING -> (paymentUrl != null || qrcodeUrl != null || epayTradeNo != null) ? "PAYING" : "UNPAID";
+            case PAID, DELIVERED -> "PAID";
+            case EXPIRED -> "CLOSED";
+            case REFUNDED -> "REFUNDED";
+        };
+    }
+
+    @Column(columnDefinition = "boolean default false", nullable = false)
+    private boolean invoiceRequested;
+
     private String paymentMethod;
 
     // A null snapshot identifies historical payments with unknown fees.

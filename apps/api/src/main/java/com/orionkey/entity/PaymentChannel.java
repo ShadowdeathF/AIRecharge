@@ -33,6 +33,9 @@ public class PaymentChannel extends BaseEntity {
     @Column(name = "is_enabled")
     private boolean enabled = true;
 
+    @Column(precision = 7, scale = 6, nullable = false, columnDefinition = "numeric(7,6) default 0")
+    private java.math.BigDecimal feeRate = java.math.BigDecimal.ZERO;
+
     private int sortOrder = 0;
 
     private int isDeleted = 0;

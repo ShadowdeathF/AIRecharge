@@ -2,6 +2,8 @@
 
 基于 Orion Key 二次开发的数字商品商城，前后端在同一仓库管理。
 
+余额、发票、供应商履约的部署、回滚和验收见[商城升级手册](docs/auto-recharge-upgrade.md)。具体变更见[文件清单](docs/auto-recharge-files.md)。
+
 ## 项目结构
 
 - `apps/web`：Next.js 16、React 19、TypeScript 商城与管理后台。
@@ -33,7 +35,7 @@ pnpm install --frozen-lockfile
 pnpm dev:web
 ```
 
-前端默认代理到 `http://localhost:8083`；可通过 `BACKEND_URL` 指定后端地址。数据库表由现有 JPA 配置创建；初始化数据请检查 `data.sql`，按自己的管理员账号与密码模式调整后执行。
+前端默认代理到 `http://localhost:8083`；可通过 `BACKEND_URL` 指定后端地址。数据库表由现有 JPA 配置创建；全新实例的初始化数据和管理员哈希设置见升级手册。存量实例先执行增量脚本。
 
 本机已有 `start-local.cmd` / `stop-local.cmd` 辅助脚本，依赖本机 `.local` 内的运行环境。`.local`、数据库、上传文件、登录信息和构建产物不进入 Git，新克隆环境使用上面的标准开发方式。
 
@@ -41,7 +43,7 @@ pnpm dev:web
 
 后端环境变量 `PAYMENT_MOCK_ENABLED=true` 开启测试支付，本机 `start-local.ps1` 已启用。默认配置与生产环境模板为关闭。
 
-选择商品或购物车中的“模拟支付（测试）”下单，在支付页点击“模拟支付成功”，随后进入订单查询与正常发货流程。商品需要有可用库存。测试订单的支付方式为 `mock`，会计入经营统计与对账。
+选择商品或购物车中的“模拟支付（测试）”下单，在支付页点击“模拟支付成功”，随后进入订单查询与正常发货流程。商品需要有可用库存。测试订单的支付方式为 `mock`，钱包财务报表单列模拟收款。
 
 接口为 `POST /api/orders/{orderId}/mock-pay`，前台封装为 `orderApi.mockPay(orderId)`。会员使用下单账号的 Bearer Token，游客使用下单时的 `X-Session-Token`。首次游客直接下单会返回此响应头，前台自动保存在当前标签页。接口仅接受有效期内的模拟支付订单，已付款或已发货时重复调用返回现有状态。
 

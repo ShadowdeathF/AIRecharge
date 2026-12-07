@@ -19,6 +19,14 @@ import java.util.UUID;
 
 public interface OrderRepository extends JpaRepository<Order, UUID> {
 
+    @Query("""
+            select o.id from Order o where o.status=com.orionkey.constant.OrderStatus.PAID
+            and (o.fulfillmentCheckAt is null or o.fulfillmentCheckAt<=:now)
+            and exists(select i.id from OrderItem i where i.orderId=o.id and i.fulfillmentMode is not null)
+            order by o.fulfillmentCheckAt asc nulls first,o.createdAt
+            """)
+    List<UUID> readyForFulfillment(LocalDateTime now, Pageable limit);
+
     Optional<Order> findByIdempotencyKey(String idempotencyKey);
 
 
@@ -32,6 +40,10 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     @Query("SELECT o FROM Order o WHERE o.status = com.orionkey.constant.OrderStatus.PENDING AND o.expiresAt < :now")
     List<Order> findExpiredOrders(@Param("now") LocalDateTime now);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("update Order o set o.status=com.orionkey.constant.OrderStatus.EXPIRED where o.status=com.orionkey.constant.OrderStatus.PENDING and o.expiresAt<=:now")
+    int expirePending(@Param("now") LocalDateTime now);
 
     long countByUserIdAndStatus(UUID userId, OrderStatus status);
 
@@ -48,13 +60,13 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     Page<Order> findRiskFlaggedOrders(Pageable pageable);
 
     // Dashboard aggregate queries
-    @Query("SELECT COALESCE(SUM(o.actualAmount), 0) FROM Order o WHERE (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED) AND o.paidAt >= :since")
+    @Query("SELECT COALESCE(SUM(o.actualAmount), 0) FROM Order o WHERE o.orderType <> com.orionkey.constant.OrderType.WALLET_RECHARGE AND (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED) AND o.paidAt >= :since")
     BigDecimal sumSalesSince(@Param("since") LocalDateTime since);
 
-    @Query("SELECT COUNT(o) FROM Order o WHERE (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED) AND o.paidAt >= :since")
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.orderType <> com.orionkey.constant.OrderType.WALLET_RECHARGE AND (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED) AND o.paidAt >= :since")
     long countPaidOrdersSince(@Param("since") LocalDateTime since);
 
-    @Query("SELECT COUNT(o) FROM Order o WHERE (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED)")
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.orderType <> com.orionkey.constant.OrderType.WALLET_RECHARGE AND (o.status = com.orionkey.constant.OrderStatus.PAID OR o.status = com.orionkey.constant.OrderStatus.DELIVERED)")
     long countTotalPaidOrders();
 
     long count();

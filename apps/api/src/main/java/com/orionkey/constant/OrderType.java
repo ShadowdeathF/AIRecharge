@@ -2,5 +2,6 @@ package com.orionkey.constant;
 
 public enum OrderType {
     DIRECT,
-    CART
+    CART,
+    WALLET_RECHARGE
 }

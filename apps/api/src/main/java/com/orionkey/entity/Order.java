@@ -44,6 +44,13 @@ public class Order extends BaseEntity {
 
     private String paymentMethod;
 
+    // A null snapshot identifies historical payments with unknown fees.
+    @Column(precision = 8, scale = 6)
+    private BigDecimal paymentFeeRate;
+
+    @Column(precision = 12, scale = 2)
+    private BigDecimal paymentFeeAmount;
+
     private int pointsDeducted = 0;
 
     @Column(precision = 10, scale = 2)
@@ -90,4 +97,6 @@ public class Order extends BaseEntity {
     /** 链上交易哈希（支付成功后填充） */
     @Column(unique = true)
     private String usdtTxId;
+
+    private LocalDateTime fulfillmentCheckAt;
 }

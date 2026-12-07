@@ -51,6 +51,8 @@ public class RechargeTask extends BaseEntity {
     private String upstreamPaymentState = "unknown";
     private String entitlementState = "unknown";
     private String maskedAccount;
+    @Embedded private EligibilityChecks eligibilityChecks;
+    private int authorizationAttempt;
     private String qualificationState = "UNCHECKED";
 
     @Column(columnDefinition = "text")

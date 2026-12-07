@@ -21,4 +21,6 @@ class MockRedemption {
     private String plan;
     @org.hibernate.annotations.CreationTimestamp private java.time.Instant createdAt;
     private int polls;
+    private java.time.Instant verificationExpires;
+    private boolean verificationConfirmed;
 }

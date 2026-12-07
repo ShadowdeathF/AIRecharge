@@ -24,6 +24,7 @@ public class RechargeWorkflow {
     private final CardKeyRepository cards;
     private final NotificationService notifications;
     private final TokenCipher cipher;
+    private final MockRechargeProvider mock;
 
     @Value("${recharge.enabled:false}")
     private boolean enabled;
@@ -97,8 +98,68 @@ public class RechargeWorkflow {
         if (!enabled || !"MOCK".equals(t.getProviderCode()) || !cipher.ready())
             throw bad("模拟授权暂不可用");
         if (!"WAIT_AUTHORIZATION".equals(t.getStatus())) throw bad("当前状态无需授权");
+        t.setAuthorizationAttempt(t.getAuthorizationAttempt() + 1);
+        t.setQualificationState("UNCHECKED");
+        t.setEligibilityChecks(null);
+        t.setMaskedAccount(null);
         change(t, "CHECKING", null, user);
         t.setNextPoll(LocalDateTime.now());
+    }
+
+    @Transactional
+    public void confirmMockVerification(UUID id, UUID user) {
+        var t =
+                tasks.lock(id)
+                        .filter(v -> user != null && user.equals(v.getUserId()))
+                        .orElseThrow(() -> bad("任务不存在"));
+        if (!enabled
+                || !"MOCK".equals(t.getProviderCode())
+                || !"VERIFYING".equals(t.getStatus())
+                || !t.isSubmissionStarted()
+                || t.getVerificationExpiresAt() == null
+                || !t.getVerificationExpiresAt().isAfter(Instant.now())) throw bad("当前任务无法接受模拟验证");
+        mock.confirmVerification(t.getRequestKey());
+        log(t, "用户完成模拟验证，等待供应商查单", user);
+        t.setNextPoll(LocalDateTime.now());
+    }
+
+    /**
+     * Called by the wallet transaction after locking the paid order and before posting its refund.
+     */
+    @Transactional
+    public void cancelForRefund(Order order, UUID actor) {
+        if (order.getStatus() != OrderStatus.PAID || actor == null) throw bad("订单无法退款");
+        var locked = tasks.lockOrderTasks(order.getId());
+        Map<UUID, RechargeTask> reservations = new HashMap<>();
+        for (var t : locked) {
+            if ("COMPLETED".equals(t.getStatus()) || "paid".equals(t.getUpstreamPaymentState()))
+                throw bad("已交付或上游已付款，请先处理售后");
+            if (t.isSubmissionStarted()) {
+                if (!"FAILED".equals(t.getStatus())
+                        || !"unpaid".equals(t.getUpstreamPaymentState()))
+                    throw bad("须等待上游明确未扣款并释放卡密");
+                // FAILED can only be reached from a matching terminal, unpaid, unused response.
+            } else if (t.getCardId() != null) reservations.put(t.getCardId(), t);
+        }
+        // Unexpected legacy or manually-assigned stock needs a separate investigation.
+        var assigned = cards.findByOrderId(order.getId());
+        if (assigned.size() != reservations.size()) throw bad("库存与履约记录不一致，请核实后退款");
+        for (var assignedKey : assigned) {
+            var key = cards.lockKey(assignedKey.getId()).orElseThrow();
+            var t = reservations.get(key.getId());
+            if (t == null
+                    || !t.getOrderItemId().equals(key.getOrderItemId())
+                    || !"MOCK".equals(t.getProviderCode())
+                    || !Objects.equals(t.getProviderCode(), key.getProviderCode())
+                    || !Set.of(CardKeyStatus.LOCKED, CardKeyStatus.REVIEW)
+                            .contains(key.getStatus())) throw bad("存在未核实的库存，请先处理售后");
+            var stock = mock.batch(List.of(key.getContent()), 10).getFirst();
+            if (!stock.available() || !"unused".equals(stock.state())) throw bad("供应商未确认卡密可用");
+            key.setStatus(CardKeyStatus.AVAILABLE);
+            key.setOrderId(null);
+            key.setOrderItemId(null);
+        }
+        for (var t : locked) change(t, "CLOSED", "余额订单退款", actor);
     }
 
     @Transactional

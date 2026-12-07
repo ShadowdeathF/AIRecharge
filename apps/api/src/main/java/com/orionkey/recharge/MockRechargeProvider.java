@@ -33,15 +33,39 @@ public class MockRechargeProvider implements RechargeProvider {
                     case "mock-expired" -> "credentials_expired";
                     case "mock-grace" -> "subscription_grace_period";
                     case "mock-restricted" -> "account_restricted";
+                    case "mock-personal" -> "account_not_personal";
+                    case "mock-inflight" -> "account_in_use";
                     default -> null;
                 };
+        if (ctx.authorizationAttempt() > 1
+                && reason != null
+                && !Set.of("already_active", "subscription_grace_period").contains(reason))
+            reason = null;
+        var checks =
+                "credentials_expired".equals(reason)
+                        ? new EligibilityChecks(false, null, null, null, null, null, null)
+                        : new EligibilityChecks(
+                                true,
+                                !"email_verification_required".equals(reason),
+                                !"account_not_personal".equals(reason),
+                                "already_active".equals(reason),
+                                "subscription_grace_period".equals(reason),
+                                "account_restricted".equals(reason),
+                                "account_in_use".equals(reason));
+        String account = "m" + digest(ctx.requestKey()).substring(0, 3) + "***@example.invalid";
         java.time.Instant expiry = java.time.Instant.now().plusSeconds(300);
         String ticket =
                 reason == null
                         ? cipher.seal(Long.toString(expiry.getEpochSecond()), ticketContext(ctx))
                         : null;
         return new Qualification(
-                reason == null, reason, "mock-preflight", ticket, reason == null ? expiry : null);
+                reason == null,
+                reason,
+                "mock-preflight",
+                ticket,
+                reason == null ? expiry : null,
+                account,
+                checks);
     }
 
     private String ticketContext(Context ctx) {
@@ -70,6 +94,8 @@ public class MockRechargeProvider implements RechargeProvider {
             job = new MockRedemption();
             job.setRequestKey(ctx.requestKey());
             job.setPlan(ctx.plan());
+            if ("mock-verify".equals(ctx.plan()))
+                job.setVerificationExpires(java.time.Instant.now().plusSeconds(900));
             job.setCardDigest(digest);
             job.setTicketDigest(digest(ticket));
             jobs.saveAndFlush(job);
@@ -129,8 +155,16 @@ public class MockRechargeProvider implements RechargeProvider {
             payment = "unpaid";
             stock = "unused";
             reason = "mock_decline";
-        } else if ("mock-verify".equals(plan) && j.getPolls() == 1) {
-            status = "verifying";
+        } else if ("mock-verify".equals(plan) && !j.isVerificationConfirmed()) {
+            if (j.getVerificationExpires() != null
+                    && j.getVerificationExpires().isAfter(java.time.Instant.now()))
+                status = "verifying";
+            else {
+                status = "failed";
+                payment = "unpaid";
+                stock = "unused";
+                reason = "mock_verification_expired";
+            }
         } else if (j.getPolls() >= 2) {
             status = "completed";
             payment = "paid";
@@ -151,8 +185,21 @@ public class MockRechargeProvider implements RechargeProvider {
                 paused,
                 reason,
                 null,
-                null,
+                "verifying".equals(status) ? j.getVerificationExpires() : null,
                 "mock-query");
+    }
+
+    @Transactional
+    public void confirmVerification(String requestKey) {
+        var job = jobs.findById(requestKey).orElseThrow(() -> FulfillmentCatalog.bad("模拟任务不存在"));
+        if (!"mock-verify".equals(job.getPlan())
+                || job.getVerificationExpires() == null
+                || !job.getVerificationExpires().isAfter(java.time.Instant.now()))
+            throw FulfillmentCatalog.bad("模拟验证已过期，等待服务端核查");
+        if (!job.isVerificationConfirmed()) {
+            job.setVerificationConfirmed(true);
+            job.setPolls(1);
+        }
     }
 
     private String digest(String value) {

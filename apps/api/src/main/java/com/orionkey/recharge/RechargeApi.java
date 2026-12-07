@@ -47,6 +47,15 @@ public class RechargeApi {
         return ApiResponse.success();
     }
 
+    @PostMapping("/user/recharge-tasks/{id}/mock-verify")
+    public ApiResponse<?> verify(
+            @PathVariable UUID id, jakarta.servlet.http.HttpServletRequest request) {
+        if (request.getContentLengthLong() > 0 || request.getHeader("Transfer-Encoding") != null)
+            throw bad("模拟验证无需提交任何凭证");
+        workflow.confirmMockVerification(id, RequestContext.getUserId());
+        return ApiResponse.success();
+    }
+
     @GetMapping("/admin/recharge/tasks")
     public ApiResponse<?> search(
             @RequestParam(required = false) String status,
@@ -82,6 +91,7 @@ public class RechargeApi {
         m.put("upstream_task_id", t.getUpstreamId());
         m.put("entitlement_state", t.getEntitlementState());
         m.put("qualification_state", t.getQualificationState());
+        m.put("eligibility_checks", t.getEligibilityChecks());
         m.put("card_mask", t.getCardId() == null ? null : "••••");
         m.put("account_email", t.getMaskedAccount());
         m.put("progress", t.getProgress());

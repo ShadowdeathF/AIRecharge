@@ -9,11 +9,15 @@ import java.time.*;
 import java.util.*;
 
 public interface RechargeTasks extends JpaRepository<RechargeTask, UUID> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from RechargeTask t where t.orderId=:orderId order by t.id")
+    List<RechargeTask> lockOrderTasks(UUID orderId);
+
     List<RechargeTask> findByOrderIdOrderByCreatedAtAsc(UUID orderId);
 
     @Query(
             "select t from RechargeTask t where t.userId=:user and (cast(:orderId as uuid) is null"
-                + " or t.orderId=:orderId) order by t.createdAt desc")
+                    + " or t.orderId=:orderId) order by t.createdAt desc")
     List<RechargeTask> mine(UUID user, UUID orderId, Pageable limit);
 
     @Query(
@@ -37,8 +41,8 @@ public interface RechargeTasks extends JpaRepository<RechargeTask, UUID> {
 
     @Query(
             "select count(t) from RechargeTask t where t.providerCode=:provider and"
-                + " t.submissionStarted=true and t.status in"
-                + " ('PROCESSING','VERIFYING','ENTITLEMENT_PENDING','MANUAL_REVIEW')")
+                    + " t.submissionStarted=true and t.status in"
+                    + " ('PROCESSING','VERIFYING','ENTITLEMENT_PENDING','MANUAL_REVIEW')")
     long inFlight(String provider);
 
     long countByCreatedAtGreaterThanEqual(LocalDateTime start);

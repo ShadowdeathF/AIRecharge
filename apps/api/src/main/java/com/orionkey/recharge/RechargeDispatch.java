@@ -88,7 +88,11 @@ public class RechargeDispatch {
         var provider = providers.adapter(cfg.getCode());
         var ctx =
                 new RechargeProvider.Context(
-                        t.getRequestKey(), card.getContent(), t.getPlan(), cfg.getTimeoutSeconds());
+                        t.getRequestKey(),
+                        card.getContent(),
+                        t.getPlan(),
+                        cfg.getTimeoutSeconds(),
+                        t.getAuthorizationAttempt());
         try {
             if (submit) {
                 if (!"PROCESSING".equals(t.getStatus())
@@ -113,15 +117,20 @@ public class RechargeDispatch {
                 }
                 var pf = provider.preflight(ctx);
                 t.setRequestId(pf.requestId());
+                t.setMaskedAccount(pf.maskedAccount());
+                t.setEligibilityChecks(pf.checks());
                 if (!pf.eligible()) {
                     t.setQualificationState("INELIGIBLE");
-                    if (Set.of("credentials_expired", "email_verification_required")
+                    if (Set.of(
+                                    "credentials_expired",
+                                    "email_verification_required",
+                                    "account_not_personal",
+                                    "account_restricted",
+                                    "account_in_use")
                             .contains(pf.reason()))
                         workflow.change(t, "WAIT_AUTHORIZATION", pf.reason(), null);
                     else workflow.quarantine(t, pf.reason());
                 } else {
-                    if ("MOCK".equals(t.getProviderCode()))
-                        t.setMaskedAccount("m***@example.invalid");
                     t.setQualificationState("ELIGIBLE");
                     t.setSealedPreflight(
                             cipher.seal(pf.ticket(), t.getRequestKey() + "/preflight"));

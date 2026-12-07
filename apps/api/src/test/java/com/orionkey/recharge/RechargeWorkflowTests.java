@@ -170,7 +170,15 @@ class RechargeWorkflowTests {
         var t = start(p);
         String key = t.getRequestKey();
         assertEquals(t.getId(), only(p.order()).getId());
+        var verifying = step(t.getId());
+        assertEquals("VERIFYING", verifying.getStatus());
+        assertNull(verifying.getSealedVerification());
+        assertNotNull(verifying.getVerificationExpiresAt());
         assertEquals("VERIFYING", step(t.getId()).getStatus());
+        assertThrows(
+                BusinessException.class,
+                () -> workflow.confirmMockVerification(t.getId(), UUID.randomUUID()));
+        workflow.confirmMockVerification(t.getId(), p.user());
         // Simulate a restart after upstream acceptance and a lost result token.
         tx.executeWithoutResult(s -> tasks.lock(t.getId()).orElseThrow().setSealedResult(null));
         var pending = step(t.getId());
@@ -417,6 +425,75 @@ class RechargeWorkflowTests {
             return text.toString();
         }
         return "";
+    }
+
+    @Test
+    void expiredVerificationCanOnlyReleaseAfterTheSupplierConfirmsNoCharge() {
+        var p = purchase("mock-verify", true, false);
+        var t = start(p);
+        assertEquals("VERIFYING", step(t.getId()).getStatus());
+        assertThrows(BusinessException.class, () -> cancel(p));
+        tx.executeWithoutResult(
+                s ->
+                        mockJobs.findById(t.getRequestKey())
+                                .orElseThrow()
+                                .setVerificationExpires(java.time.Instant.now().minusSeconds(1)));
+        assertThrows(
+                BusinessException.class,
+                () -> workflow.confirmMockVerification(t.getId(), p.user()));
+        var failed = step(t.getId());
+        assertEquals("FAILED", failed.getStatus());
+        assertEquals("unpaid", failed.getUpstreamPaymentState());
+        cancel(p);
+        assertEquals("CLOSED", only(p.order()).getStatus());
+    }
+
+    private void cancel(Purchase p) {
+        tx.executeWithoutResult(
+                s ->
+                        workflow.cancelForRefund(
+                                orders.findByIdForUpdate(p.order()).orElseThrow(),
+                                UUID.randomUUID()));
+    }
+
+    @Test
+    void unsubmittedReservationsRefundOnlyAfterTheSupplierConfirmsAvailable() {
+        var p = purchase("mock-success", true, false);
+        deliver(p.order());
+        doReturn(List.of(new RechargeProvider.Stock("processing", false)))
+                .doCallRealMethod()
+                .when(mock)
+                .batch(anyList(), anyInt());
+        assertThrows(BusinessException.class, () -> cancel(p));
+        assertEquals(CardKeyStatus.LOCKED, cards.findById(p.card()).orElseThrow().getStatus());
+        cancel(p);
+        assertEquals("CLOSED", only(p.order()).getStatus());
+        assertNull(only(p.order()).getNextPoll());
+        assertNull(cards.findById(p.card()).orElseThrow().getOrderId());
+        assertEquals(CardKeyStatus.AVAILABLE, cards.findById(p.card()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void eligibleAccountSnapshotAndRepeatAuthorizationAreScopedToTheSimulatedTask() {
+        var p = purchase("mock-email", true, false);
+        deliver(p.order());
+        var id = only(p.order()).getId();
+        workflow.authorize(id, p.user());
+        var rejected = step(id);
+        assertEquals("WAIT_AUTHORIZATION", rejected.getStatus());
+        assertTrue(rejected.getMaskedAccount().endsWith("***@example.invalid"));
+        assertFalse(rejected.getEligibilityChecks().getEmailVerified());
+        assertTrue(rejected.getEligibilityChecks().getPersonalAccount());
+        assertFalse(rejected.getEligibilityChecks().getActiveSubscription());
+        assertFalse(rejected.getEligibilityChecks().getGracePeriod());
+        assertFalse(rejected.getEligibilityChecks().getAccountRestricted());
+        assertFalse(rejected.getEligibilityChecks().getTaskInProgress());
+        workflow.authorize(id, p.user());
+        var eligible = step(id);
+        assertEquals("QUEUED", eligible.getStatus());
+        assertTrue(eligible.getEligibilityChecks().getEmailVerified());
+        assertEquals(2, eligible.getAuthorizationAttempt());
+        assertEquals(rejected.getRequestKey(), eligible.getRequestKey());
     }
 
     @Test

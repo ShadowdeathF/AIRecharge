@@ -9,7 +9,16 @@ import java.util.List;
 public interface RechargeProvider {
     String code();
 
-    record Context(String requestKey, String card, String plan, int timeoutSeconds) {}
+    record Context(
+            String requestKey,
+            String card,
+            String plan,
+            int timeoutSeconds,
+            int authorizationAttempt) {
+        Context(String key, String card, String plan, int timeout) {
+            this(key, card, plan, timeout, 1);
+        }
+    }
 
     record Accepted(String upstreamId, String resultToken, String requestId) {}
 
@@ -22,7 +31,9 @@ public interface RechargeProvider {
             String reason,
             String requestId,
             String ticket,
-            java.time.Instant expires) {}
+            java.time.Instant expires,
+            String maskedAccount,
+            EligibilityChecks checks) {}
 
     Validation validate(Context input);
 

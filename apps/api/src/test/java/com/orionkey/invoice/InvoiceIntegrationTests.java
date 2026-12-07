@@ -26,7 +26,7 @@ import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
@@ -38,8 +38,33 @@ class InvoiceIntegrationTests {
     @Autowired UserRepository users;
     @Autowired MockMvc mvc;
     @Autowired JwtUtils jwt;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
     @MockBean NotificationService notifications;
     final Map<String,Object> details = Map.of("title","企业","tax_id","913100000000000001","email","buyer@example.test");
+
+    @Test void authenticatedFormsIssueAndDownloadTheSamePdfAndExportTheIssuedAmount() throws Exception {
+        Order order=paid("alipay");
+        Order adminOrder=paid("alipay");
+        var admin=users.findById(adminOrder.getUserId()).orElseThrow();
+        admin.setRole(com.orionkey.constant.UserRole.ADMIN);
+        String buyer="Bearer "+jwt.generateToken(order.getUserId(),"buyer","USER");
+        String staff="Bearer "+jwt.generateToken(admin.getId(),admin.getUsername(),"ADMIN");
+        String request=json.writeValueAsString(Map.of("order_id",order.getId(),"invoice_type","NORMAL","details",details));
+        var application=mvc.perform(post("/user/invoices").header("Authorization",buyer).contentType("application/json").content(request))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andReturn().getResponse().getContentAsString();
+        String id=json.readTree(application).path("data").path("id").asText();
+        mvc.perform(post("/admin/invoices/"+id+"/approve").header("Authorization",staff)).andExpect(status().isOk());
+        byte[] content="%PDF-1.7\nInvoice\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+        mvc.perform(multipart("/admin/invoices/"+id+"/issue").file(new MockMultipartFile("file","test.pdf","application/pdf",content))
+                .param("invoice_number","UI0001").param("issued_amount","89.50").header("Authorization",staff))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ISSUED"));
+        mvc.perform(get("/user/invoices/"+id+"/file").header("Authorization",buyer))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(content().bytes(content));
+        mvc.perform(get("/admin/invoices/export").param("status","ISSUED").header("Authorization",staff))
+                .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("\"89.50\",\"UI0001\"")));
+    }
 
     @Test void adminEndpointsRejectCustomersAndPrivateRecordsStayWithTheirOwner() throws Exception {
         Order order=paid("alipay");

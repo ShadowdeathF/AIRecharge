@@ -246,6 +246,8 @@ public class RechargeWorkflow {
     }
 
     void quarantine(RechargeTask task, String reason) {
+        // Manual review may resume reads only; it does not authorize resubmission.
+        task.setSubmissionRateLimited(false);
         if (task.getCardId() != null)
             cards.lockKey(task.getCardId())
                     .filter(c -> task.getOrderId().equals(c.getOrderId()))

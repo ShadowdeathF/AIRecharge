@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS recharge_notification (
 );
 CREATE INDEX IF NOT EXISTS idx_notice_due ON recharge_notification(next_attempt);
 ALTER TABLE recharge_task ADD COLUMN IF NOT EXISTS authorization_attempt int NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS submission_rate_limited boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS authorization_valid boolean, ADD COLUMN IF NOT EXISTS email_verified boolean,
  ADD COLUMN IF NOT EXISTS personal_account boolean, ADD COLUMN IF NOT EXISTS active_subscription boolean,
  ADD COLUMN IF NOT EXISTS grace_period boolean, ADD COLUMN IF NOT EXISTS account_restricted boolean,

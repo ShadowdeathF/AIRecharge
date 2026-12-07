@@ -155,6 +155,30 @@ public class RechargeDispatch {
                 workflow.change(t, "PROCESSING", null, null);
                 t.setNextPoll(now.plusSeconds(cfg.getTimeoutSeconds() + 15));
                 return true;
+            } else if (t.isSubmissionRateLimited()) {
+                var checked = provider.checkRateLimitedSubmission(ctx);
+                t.setSubmissionRateLimited(false);
+                if (checked instanceof RechargeProvider.SubmissionCheck.Found found) {
+                    workflow.apply(t, found.result(), cfg.getPollSeconds(), false);
+                } else if (checked
+                                == RechargeProvider.SubmissionCheck.Absent
+                                        .CONFIRMED_UNACCEPTED_UNPAID_AND_UNUSED
+                        && t.getUpstreamId() == null
+                        && t.getSealedResult() == null
+                        && !"active".equals(t.getEntitlementState())
+                        && !"paid".equals(t.getUpstreamPaymentState())) {
+                    t.setSubmissionStarted(false);
+                    t.setRetryCount(0);
+                    card.setStatus(CardKeyStatus.LOCKED);
+                    boolean ticketValid =
+                            t.getSealedPreflight() != null
+                                    && t.getPreflightExpires() != null
+                                    && t.getPreflightExpires().isAfter(now);
+                    if (!ticketValid) t.setSealedPreflight(null);
+                    workflow.change(t, ticketValid ? "QUEUED" : "CHECKING", null, null);
+                    workflow.log(t, "已核实原请求未受理、未扣款且库存可用，保留原请求键", null);
+                    t.setNextPoll(now);
+                } else workflow.quarantine(t, "提交记录不一致，请人工核实");
             } else if (t.isSubmissionStarted()) {
                 String token = cipher.open(t.getSealedResult(), t.getRequestKey());
                 var view = token == null ? provider.lookup(ctx) : provider.result(ctx, token);
@@ -164,6 +188,8 @@ public class RechargeDispatch {
             t.setRequestId(ex.requestId);
             t.setRetryCount(t.getRetryCount() + 1);
             ProviderService.backoff(cfg, ex);
+            if (submit && ex instanceof RechargeProvider.RateLimited)
+                t.setSubmissionRateLimited(true);
             if (submit && Set.of("invalid_preflight", "preflight_expired").contains(ex.code)) {
                 t.setSubmissionStarted(false);
                 t.setSealedPreflight(null);
@@ -175,12 +201,12 @@ public class RechargeDispatch {
                 t.setNextPoll(now.plusSeconds(cfg.getPollSeconds()));
             } else if (ex.transientFailure && (ex.retryAfter > 0 || t.getRetryCount() <= 8)) {
                 long delay =
-                        Math.max(
-                                ex.retryAfter,
-                                Math.min(
+                        ex.retryAfter > 0
+                                ? ex.retryAfter
+                                : Math.min(
                                         300L,
                                         (long) cfg.getPollSeconds()
-                                                << Math.min(t.getRetryCount(), 5)));
+                                                << Math.min(t.getRetryCount(), 5));
                 t.setNextPoll(now.plusSeconds(delay));
                 workflow.log(t, ex.code, null);
             } else workflow.quarantine(t, ex.code);

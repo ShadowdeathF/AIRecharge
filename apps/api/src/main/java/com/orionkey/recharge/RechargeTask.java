@@ -47,6 +47,7 @@ public class RechargeTask extends BaseEntity {
     private String sealedResult;
 
     private boolean submissionStarted;
+    private boolean submissionRateLimited;
     private String status;
     private String upstreamPaymentState = "unknown";
     private String entitlementState = "unknown";

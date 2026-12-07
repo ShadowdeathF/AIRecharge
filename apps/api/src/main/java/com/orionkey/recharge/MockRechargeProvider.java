@@ -126,6 +126,18 @@ public class MockRechargeProvider implements RechargeProvider {
         return observation(job);
     }
 
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public SubmissionCheck checkRateLimitedSubmission(Context ctx) {
+        // This ledger contains every accepted mock request. An absent CDK-only lookup would not
+        // prove this.
+        if (jobs.existsById(ctx.requestKey())) return new SubmissionCheck.Found(lookup(ctx));
+        var stock = batch(List.of(ctx.card()), ctx.timeoutSeconds()).getFirst();
+        if (stock.available() && "unused".equals(stock.state()))
+            return SubmissionCheck.Absent.CONFIRMED_UNACCEPTED_UNPAID_AND_UNUSED;
+        throw new Failure("submission_not_confirmed", "mock-reconcile", 0, false);
+    }
+
     public List<Stock> batch(List<String> cards, int timeoutSeconds) {
         return cards.stream()
                 .map(

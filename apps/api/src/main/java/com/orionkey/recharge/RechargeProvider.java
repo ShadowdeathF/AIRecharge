@@ -49,7 +49,26 @@ public interface RechargeProvider {
 
     ProviderResult lookup(Context input);
 
+    sealed interface SubmissionCheck {
+        record Found(ProviderResult result) implements SubmissionCheck {}
+
+        enum Absent implements SubmissionCheck {
+            CONFIRMED_UNACCEPTED_UNPAID_AND_UNUSED
+        }
+    }
+
+    /** Only an authoritative original-request lookup can authorize another submission. */
+    default SubmissionCheck checkRateLimitedSubmission(Context ctx) {
+        return new SubmissionCheck.Found(lookup(ctx));
+    }
+
     List<Stock> batch(List<String> cards, int timeoutSeconds);
+
+    final class RateLimited extends Failure {
+        RateLimited(String requestId, long retryAfter) {
+            super("rate_limited", requestId, retryAfter, true);
+        }
+    }
 
     class Failure extends RuntimeException {
         final String code, requestId;

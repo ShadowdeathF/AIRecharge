@@ -149,14 +149,20 @@ class RechargeWorkflowTests {
         return tasks.findById(id).orElseThrow();
     }
 
-    private RechargeTask start(Purchase purchase) {
+    private RechargeTask queued(Purchase purchase) {
         deliver(purchase.order());
         var t = only(purchase.order());
         assertEquals("WAIT_AUTHORIZATION", t.getStatus());
         assertThrows(
                 BusinessException.class, () -> workflow.authorize(t.getId(), UUID.randomUUID()));
         workflow.authorize(t.getId(), purchase.user());
-        assertEquals("QUEUED", step(t.getId()).getStatus());
+        var queued = step(t.getId());
+        assertEquals("QUEUED", queued.getStatus());
+        return queued;
+    }
+
+    private RechargeTask start(Purchase purchase) {
+        var t = queued(purchase);
         var submitted = step(t.getId());
         assertEquals("PROCESSING", submitted.getStatus());
         assertNotNull(submitted.getUpstreamId());
@@ -268,6 +274,109 @@ class RechargeWorkflowTests {
         tx.executeWithoutResult(s -> em.find(ProviderConfig.class, "MOCK").setRetryAfter(null));
         assertEquals("PROCESSING", step(t.getId()).getStatus());
         assertTrue(mockJobs.existsById(t.getRequestKey()));
+    }
+
+    private void endRetryAfter() {
+        tx.executeWithoutResult(s -> em.find(ProviderConfig.class, "MOCK").setRetryAfter(null));
+    }
+
+    @Test
+    void submitRateLimitChecksOriginalBeforeRenewingExpiredPreflightAndReusingTheRequestKey() {
+        var p = purchase("mock-success", true, false);
+        var t = queued(p);
+        doThrow(new RechargeProvider.RateLimited("submit-limit", 120))
+                .doCallRealMethod()
+                .when(mock)
+                .redeem(any(), anyString());
+        var rejected = step(t.getId());
+        assertTrue(rejected.isSubmissionRateLimited());
+        assertNull(rejected.getUpstreamId());
+        assertTrue(rejected.getNextPoll().isAfter(LocalDateTime.now().plusSeconds(115)));
+        step(t.getId());
+        verify(mock, never()).checkRateLimitedSubmission(any());
+        endRetryAfter();
+        tx.executeWithoutResult(
+                s ->
+                        tasks.lock(t.getId())
+                                .orElseThrow()
+                                .setPreflightExpires(LocalDateTime.now().minusSeconds(1)));
+        assertEquals("CHECKING", step(t.getId()).getStatus());
+        assertEquals(CardKeyStatus.LOCKED, cards.findById(p.card()).orElseThrow().getStatus());
+        verify(mock, times(1)).redeem(any(), anyString());
+        assertEquals("QUEUED", step(t.getId()).getStatus());
+        var accepted = step(t.getId());
+        assertEquals(t.getRequestKey(), accepted.getUpstreamId());
+        assertFalse(accepted.isSubmissionRateLimited());
+        verify(mock, times(2))
+                .redeem(argThat(c -> t.getRequestKey().equals(c.requestKey())), anyString());
+        assertTrue(mockJobs.existsById(t.getRequestKey()));
+    }
+
+    @Test
+    void submitRateLimitKeepsOriginalValidTicketOrContinuesAnAlreadyAcceptedRequest() {
+        var t = queued(purchase("mock-success", true, false));
+        doThrow(new RechargeProvider.RateLimited("limit", 60))
+                .doCallRealMethod()
+                .when(mock)
+                .redeem(any(), anyString());
+        step(t.getId());
+        endRetryAfter();
+        var retry = step(t.getId());
+        assertEquals("QUEUED", retry.getStatus());
+        assertEquals(t.getSealedPreflight(), retry.getSealedPreflight());
+        // Another explicit limit. If the original request is now known, continue polling it.
+        doThrow(new RechargeProvider.RateLimited("limit-again", 60))
+                .when(mock)
+                .redeem(any(), anyString());
+        step(t.getId());
+        endRetryAfter();
+        var original =
+                new ProviderResult(
+                        t.getRequestKey(),
+                        "processing",
+                        "unknown",
+                        "pending",
+                        "processing",
+                        35,
+                        false,
+                        null,
+                        null,
+                        null,
+                        "matching-task");
+        doReturn(new RechargeProvider.SubmissionCheck.Found(original))
+                .when(mock)
+                .checkRateLimitedSubmission(any());
+        var found = step(t.getId());
+        assertEquals("PROCESSING", found.getStatus());
+        assertEquals(t.getRequestKey(), found.getUpstreamId());
+        assertTrue(found.isSubmissionStarted());
+        assertFalse(found.isSubmissionRateLimited());
+        verify(mock, times(2)).redeem(any(), anyString());
+    }
+
+    @Test
+    void ambiguousSubmitTimeoutOrIndeterminateInventoryNeverPermitsAnotherRedemption() {
+        var first = queued(purchase("mock-success", true, false));
+        doThrow(new RechargeProvider.Failure("network_or_protocol_error", "uncertain", 0, true))
+                .when(mock)
+                .redeem(any(), anyString());
+        assertFalse(step(first.getId()).isSubmissionRateLimited());
+        assertEquals("MANUAL_REVIEW", step(first.getId()).getStatus());
+        verify(mock, never()).checkRateLimitedSubmission(any());
+        var second = queued(purchase("mock-success", true, false));
+        doThrow(new RechargeProvider.RateLimited("limit", 90))
+                .when(mock)
+                .redeem(any(), anyString());
+        step(second.getId());
+        endRetryAfter();
+        doReturn(List.of(new RechargeProvider.Stock("processing", false)))
+                .when(mock)
+                .batch(anyList(), anyInt());
+        var uncertain = step(second.getId());
+        assertEquals("MANUAL_REVIEW", uncertain.getStatus());
+        assertFalse(uncertain.isSubmissionRateLimited());
+        assertNull(uncertain.getNextPoll());
+        verify(mock, times(2)).redeem(any(), anyString());
     }
 
     @Test

@@ -127,7 +127,7 @@ public class AiClubRechargeProvider implements RechargeProvider {
                                             }
                                         })
                                 .orElse(60L);
-                throw new Failure("rate_limited", reqId, seconds, true);
+                throw new RateLimited(reqId, seconds);
             }
             if (status >= 500) throw new Failure("service_unavailable", reqId, 0, true);
             if (response.body().length > 262144)

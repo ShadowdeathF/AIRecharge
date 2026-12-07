@@ -57,6 +57,8 @@ public class Order extends BaseEntity {
 
     private String paymentMethod;
 
+    private UUID epayRevisionId;
+
     // A null snapshot identifies historical payments with unknown fees.
     @Column(precision = 8, scale = 6)
     private BigDecimal paymentFeeRate;

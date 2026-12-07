@@ -5,6 +5,9 @@ import java.util.UUID;
 
 public interface PaymentService {
 
+    /** Bind the merchant configuration and fee in the transaction that creates the order. */
+    default void captureChannel(com.orionkey.entity.Order order) {}
+
     /**
      * Create payment for an order.
      * Returns payment info: {order_id, payment_url, expires_at}

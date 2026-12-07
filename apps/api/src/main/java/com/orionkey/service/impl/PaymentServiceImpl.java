@@ -6,6 +6,10 @@ import com.orionkey.constant.ErrorCode;
 import com.orionkey.entity.Order;
 import com.orionkey.entity.OrderItem;
 import com.orionkey.entity.PaymentChannel;
+import com.orionkey.entity.EpayChannelRevision;
+import com.orionkey.repository.EpayChannelRevisionRepository;
+import com.orionkey.utils.PaymentLinks;
+import org.springframework.transaction.annotation.Transactional;
 import com.orionkey.exception.BusinessException;
 import com.orionkey.repository.OrderItemRepository;
 import com.orionkey.repository.OrderRepository;
@@ -42,6 +46,47 @@ public class PaymentServiceImpl implements PaymentService {
     private final EpayService epayService;
     private final ObjectMapper objectMapper;
     private final MockPaymentService mockPayments;
+    private final EpayChannelRevisionRepository revisions;
+
+    @Override
+    @Transactional
+    public void captureChannel(Order order) {
+        String method = order.getPaymentMethod();
+        if ("wallet".equals(method) || MockPaymentService.CHANNEL_CODE.equals(method)) {
+            if (MockPaymentService.CHANNEL_CODE.equals(method)) mockPayments.requireEnabled();
+            order.setPaymentFeeRate(BigDecimal.ZERO);
+            order.setPaymentFeeAmount(BigDecimal.ZERO);
+            return;
+        }
+        if (order.getEpayRevisionId() != null) return;
+        if (method == null || !EPAY_TYPE_MAP.containsKey(method)) throw channelUnavailable();
+        PaymentChannel channel = paymentChannelRepository.lockForCheckout(method)
+                .filter(PaymentChannel::isEnabled).filter(c -> "epay".equals(c.getProviderType()))
+                .orElseThrow(PaymentServiceImpl::channelUnavailable);
+        BigDecimal rate = channel.getFeeRate();
+        if (rate == null || rate.signum() < 0 || rate.compareTo(BigDecimal.ONE) > 0)
+            throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "支付渠道费率无效");
+        parseChannelConfig(channel.getConfigData(), method);
+        if (channel.getEpayRevisionId() == null) {
+            var revision = revisions.saveAndFlush(new EpayChannelRevision(channel));
+            channel.setEpayRevisionId(revision.getId());
+        }
+        order.setEpayRevisionId(channel.getEpayRevisionId());
+        order.setPaymentFeeRate(rate);
+        order.setPaymentFeeAmount(order.getActualAmount().multiply(rate).setScale(2, java.math.RoundingMode.HALF_UP));
+    }
+
+    private static BusinessException channelUnavailable() {
+        return new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "支付渠道不可用");
+    }
+
+    public ChannelConfig confirmationConfig(Order order) {
+        if (order.getEpayRevisionId() == null) return null;
+        return revisions.findById(order.getEpayRevisionId())
+                .filter(revision -> revision.getChannelCode().equals(order.getPaymentMethod()))
+                .map(revision -> parseChannelConfig(revision.getConfigData(), revision.getChannelCode()))
+                .orElse(null);
+    }
 
     @Override
     public Map<String, Object> createPayment(UUID orderId, String paymentMethod, BigDecimal amount) {
@@ -61,57 +106,33 @@ public class PaymentServiceImpl implements PaymentService {
             }
             return buildResult(order);
         }
-        // 1. 查找渠道并验证已启用
-        PaymentChannel channel = paymentChannelRepository.findByChannelCodeAndIsDeleted(paymentMethod, 0)
-                .filter(PaymentChannel::isEnabled)
-                .filter(c -> !"usdt".equalsIgnoreCase(c.getProviderType()) && !c.getChannelCode().toLowerCase().startsWith("usdt"))
-                .orElseThrow(() -> new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "支付渠道不可用"));
-
-        // 2. 查找订单
+        if (paymentMethod == null || !EPAY_TYPE_MAP.containsKey(paymentMethod)) throw channelUnavailable();
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "订单不存在"));
 
         if(!paymentMethod.equals(order.getPaymentMethod()) || order.getActualAmount()==null || order.getActualAmount().compareTo(amount)!=0)
             throw new BusinessException(ErrorCode.BAD_REQUEST, "支付参数与订单快照不一致");
         if (order.getStatus()!=com.orionkey.constant.OrderStatus.PENDING) return buildResult(order);
-        if(order.getPaymentFeeRate()==null) {
-            BigDecimal rate=channel.getFeeRate();
-            if(rate==null || rate.signum()<0 || rate.compareTo(BigDecimal.ONE)>0)
-                throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "支付渠道费率无效");
-            order.setPaymentFeeRate(rate);
-            order.setPaymentFeeAmount(order.getActualAmount().multiply(rate).setScale(2,java.math.RoundingMode.HALF_UP));
-        }
-        // 3. 幂等：已有支付URL直接返回（paymentUrl 或 qrcodeUrl 任一存在即可）
-        if ((order.getPaymentUrl() != null && !order.getPaymentUrl().isEmpty())
-                || (order.getQrcodeUrl() != null && !order.getQrcodeUrl().isEmpty())) {
+        ChannelConfig config = confirmationConfig(order);
+        if (config == null) throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "订单缺少原商户配置，请联系管理员核实");
+        if (PaymentLinks.safe(order.getPaymentUrl()) != null || PaymentLinks.safe(order.getQrcodeUrl()) != null) {
             log.info("Returning cached payment URL for order: {}", orderId);
             return buildResult(order);
         }
 
-        // 4. 按 providerType 路由到不同的支付实现
-        String providerType = channel.getProviderType();
-        switch (providerType) {
-            case "epay" -> createEpayPayment(channel, order, paymentMethod, amount, device);
-            case "native_alipay" -> throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "原生支付宝支付尚未实现，请使用易支付渠道");
-            case "native_wxpay" -> throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "原生微信支付尚未实现，请使用易支付渠道");
-            default -> throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "不支持的支付提供商类型: " + providerType);
-        }
-
+        createEpayPayment(config, order, paymentMethod, amount, device);
         return buildResult(order);
     }
-
-
 
     /**
      * 易支付下单流程
      */
-    private void createEpayPayment(PaymentChannel channel, Order order, String paymentMethod, BigDecimal amount, String device) {
+    private void createEpayPayment(ChannelConfig config, Order order, String paymentMethod, BigDecimal amount, String device) {
         String epayType = EPAY_TYPE_MAP.get(paymentMethod.toLowerCase());
         if (epayType == null) {
             throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "该渠道不支持易支付");
         }
 
-        ChannelConfig config = buildChannelConfig(channel);
         String productName = order.getOrderType()==com.orionkey.constant.OrderType.WALLET_RECHARGE ? "账户充值" : buildProductName(order.getId());
 
         EpayResult epayResult = epayService.createPayment(
@@ -135,14 +156,14 @@ public class PaymentServiceImpl implements PaymentService {
      * 从渠道的 config_data JSON 构建 EpayService.ChannelConfig。
      * 所有必填字段均从数据库渠道配置读取，缺失则抛出异常。
      */
-    public ChannelConfig buildChannelConfig(PaymentChannel channel) {
-        Map<String, String> cfg = parseConfigData(channel.getConfigData());
+    private ChannelConfig parseChannelConfig(String configData, String channelCode) {
+        Map<String, String> cfg = parseConfigData(configData);
 
-        String pid = requireConfig(cfg, "pid", channel.getChannelCode());
-        String key = requireConfig(cfg, "key", channel.getChannelCode());
-        String apiUrl = requireConfig(cfg, "api_url", channel.getChannelCode());
-        String notifyUrl = requireConfig(cfg, "notify_url", channel.getChannelCode());
-        String returnUrl = requireConfig(cfg, "return_url", channel.getChannelCode());
+        String pid = requireConfig(cfg, "pid", channelCode);
+        String key = requireConfig(cfg, "key", channelCode);
+        String apiUrl = requireConfig(cfg, "api_url", channelCode);
+        String notifyUrl = requireConfig(cfg, "notify_url", channelCode);
+        String returnUrl = requireConfig(cfg, "return_url", channelCode);
 
         return new ChannelConfig(pid, key, apiUrl, notifyUrl, returnUrl);
     }
@@ -152,10 +173,11 @@ public class PaymentServiceImpl implements PaymentService {
         result.put("order_id", order.getId());
         result.put("mock_payment", MockPaymentService.CHANNEL_CODE.equals(order.getPaymentMethod()) && mockPayments.isEnabled());
         // payment_url: 兼容旧逻辑，优先返回 qrcodeUrl（PC 二维码），fallback 到 paymentUrl（H5 跳转）
-        String effectiveUrl = order.getQrcodeUrl() != null ? order.getQrcodeUrl() : order.getPaymentUrl();
-        result.put("payment_url", effectiveUrl);
-        result.put("qrcode_url", order.getQrcodeUrl());
-        result.put("pay_url", order.getPaymentUrl());
+        String qrcode = PaymentLinks.safe(order.getQrcodeUrl());
+        String payUrl = PaymentLinks.safe(order.getPaymentUrl());
+        result.put("payment_url", qrcode != null ? qrcode : payUrl);
+        result.put("qrcode_url", qrcode);
+        result.put("pay_url", payUrl);
         result.put("expires_at", order.getExpiresAt());
 
         return result;
@@ -181,7 +203,7 @@ public class PaymentServiceImpl implements PaymentService {
             }
             return result;
         } catch (Exception e) {
-            log.warn("Failed to parse channel config_data: {}", e.getMessage());
+            log.warn("Failed to parse payment channel configuration");
             return Map.of();
         }
     }

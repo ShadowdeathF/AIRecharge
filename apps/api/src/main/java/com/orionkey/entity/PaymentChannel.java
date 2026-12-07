@@ -30,6 +30,8 @@ public class PaymentChannel extends BaseEntity {
     @Column(columnDefinition = "TEXT")
     private String configData;
 
+    private java.util.UUID epayRevisionId;
+
     @Column(name = "is_enabled")
     private boolean enabled = true;
 

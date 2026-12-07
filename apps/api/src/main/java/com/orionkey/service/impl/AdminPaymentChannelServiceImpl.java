@@ -53,13 +53,17 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
     @Override
     @Transactional
     public void updateChannel(UUID id, Map<String, Object> req) {
-        PaymentChannel channel = paymentChannelRepository.findById(id)
+        PaymentChannel channel = paymentChannelRepository.lockForEdit(id)
                 .filter(c -> c.getIsDeleted() == 0)
                 .filter(c -> !"usdt".equalsIgnoreCase(c.getProviderType()) && !c.getChannelCode().toLowerCase().startsWith("usdt"))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "支付渠道不存在"));
         if (req.containsKey("channel_name")) channel.setChannelName((String) req.get("channel_name"));
         if (req.containsKey("config_data")) {
-            channel.setConfigData(mergeConfigData(req.get("config_data"), channel.getConfigData()));
+            String config = mergeConfigData(req.get("config_data"), channel.getConfigData());
+            if (!Objects.equals(deserializeConfigData(config), deserializeConfigData(channel.getConfigData()))) {
+                channel.setConfigData(config);
+                channel.setEpayRevisionId(null);
+            }
         }
         if (req.containsKey("is_enabled")) channel.setEnabled((boolean) req.get("is_enabled"));
         if (req.containsKey("fee_rate")) channel.setFeeRate(feeRate(req.get("fee_rate")));
@@ -70,7 +74,7 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
     @Override
     @Transactional
     public void deleteChannel(UUID id) {
-        PaymentChannel channel = paymentChannelRepository.findById(id)
+        PaymentChannel channel = paymentChannelRepository.lockForEdit(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "支付渠道不存在"));
         channel.setIsDeleted(1);
         paymentChannelRepository.save(channel);

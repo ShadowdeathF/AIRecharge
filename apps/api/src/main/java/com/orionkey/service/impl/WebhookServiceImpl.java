@@ -20,7 +20,6 @@ import java.util.UUID;
 public class WebhookServiceImpl implements WebhookService {
     private final WebhookEventRepository events;
     private final OrderRepository orders;
-    private final PaymentChannelRepository channels;
     private final EpayService epay;
     private final PaymentServiceImpl payments;
     private final PaidOrderService settlement;
@@ -92,8 +91,7 @@ public class WebhookServiceImpl implements WebhookService {
 
     private EpayService.ChannelConfig config(Order order) {
         if (order == null || !("alipay".equals(order.getPaymentMethod()) || "wechat".equals(order.getPaymentMethod()))) return null;
-        return channels.findByChannelCodeAndIsDeleted(order.getPaymentMethod(), 0)
-                .filter(c -> "epay".equals(c.getProviderType())).map(payments::buildChannelConfig).orElse(null);
+        return payments.confirmationConfig(order);
     }
 
     private static String expectedType(Order order) {

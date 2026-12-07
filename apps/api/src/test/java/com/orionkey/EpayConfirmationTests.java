@@ -17,11 +17,10 @@ import static org.mockito.Mockito.*;
 class EpayConfirmationTests {
     final OrderRepository orders = mock(OrderRepository.class);
     final WebhookEventRepository events = mock(WebhookEventRepository.class);
-    final PaymentChannelRepository channels = mock(PaymentChannelRepository.class);
     final EpayService epay = mock(EpayService.class);
     final PaymentServiceImpl payments = mock(PaymentServiceImpl.class);
     final PaidOrderService settlement = mock(PaidOrderService.class);
-    final WebhookServiceImpl callbacks = new WebhookServiceImpl(events, orders, channels, epay, payments, settlement);
+    final WebhookServiceImpl callbacks = new WebhookServiceImpl(events, orders, epay, payments, settlement);
     final EpayService.ChannelConfig config = new EpayService.ChannelConfig("merchant", "fixture", "https://gateway.invalid", "", "");
     final Order order = new Order();
     final Map<String,String> params = new HashMap<>();
@@ -32,10 +31,8 @@ class EpayConfirmationTests {
         order.setEpayTradeNo("trade");
         order.setExpiresAt(LocalDateTime.now().plusMinutes(10));
         order.setActualAmount(new BigDecimal("105.00"));
-        PaymentChannel channel = new PaymentChannel();
         when(orders.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
-        when(channels.findByChannelCodeAndIsDeleted("alipay", 0)).thenReturn(Optional.of(channel));
-        when(payments.buildChannelConfig(channel)).thenReturn(config);
+        when(payments.confirmationConfig(order)).thenReturn(config);
         params.putAll(Map.of("trade_no","trade","out_trade_no",order.getId().toString(),"pid","merchant","type","alipay",
                 "trade_status","TRADE_SUCCESS","money","105","sign","signature","sign_type","MD5"));
         when(epay.verifySign("fixture", params, "signature")).thenReturn(true);

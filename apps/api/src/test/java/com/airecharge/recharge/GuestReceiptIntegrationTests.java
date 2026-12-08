@@ -30,7 +30,7 @@ import java.util.concurrent.*;
 
 @SpringBootTest(
         properties = {
-            "spring.datasource.url=jdbc:h2:mem:guest-receipts;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
+            "spring.datasource.url=jdbc:h2:mem:guest-receipts;DB_CLOSE_DELAY=-1",
             "mail.enabled=true",
             "mail.site-url=https://shop.example.invalid",
             "spring.mail.username=mail@example.invalid",

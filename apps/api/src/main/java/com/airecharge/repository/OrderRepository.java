@@ -28,7 +28,7 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     List<UUID> readyForFulfillment(LocalDateTime now, Pageable limit);
 
     @org.springframework.data.jpa.repository.Modifying
-    @Query(value="update orders set guest_receipt_salt=:salt where id=:id and guest_receipt_salt is null",nativeQuery=true)
+    @Query("update Order o set o.guestReceiptSalt=:salt where o.id=:id and o.guestReceiptSalt is null")
     int initializeGuestReceiptSalt(UUID id,String salt);
 
     Optional<Order> findByIdempotencyKey(String idempotencyKey);

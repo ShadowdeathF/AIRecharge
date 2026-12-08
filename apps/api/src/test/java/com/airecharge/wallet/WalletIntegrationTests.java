@@ -24,7 +24,7 @@ import java.util.concurrent.*;
 @SpringBootTest(
         properties = {
             "payment.mock-enabled=true",
-            "spring.datasource.url=jdbc:h2:mem:wallet_integration;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;LOCK_TIMEOUT=10000"
+            "spring.datasource.url=jdbc:h2:mem:wallet_integration;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000"
         })
 class WalletIntegrationTests {
     @Autowired WalletService wallets;

@@ -9,10 +9,9 @@ spring:
   autoconfigure:
     exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/db}
-    username: ${DB_USERNAME:postgres}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/airecharge}
+    username: ${DB_USERNAME:airecharge}
     password: ${DB_PASSWORD}
-    driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 20        # 最大连接数（默认10，提升以应对并发下单+定时任务）
       minimum-idle: 10             # 最小空闲连接（预热，减少冷启动延迟）
@@ -27,7 +26,6 @@ spring:
     open-in-view: false
     properties:
       hibernate:
-        dialect: org.hibernate.dialect.PostgreSQLDialect
         format_sql: false
   jackson:
     property-naming-strategy: SNAKE_CASE

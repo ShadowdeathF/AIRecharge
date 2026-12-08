@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:company_checkout;DB_CLOSE_DELAY=-1;MODE=PostgreSQL")
+@SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:company_checkout;DB_CLOSE_DELAY=-1")
 class CompanyCheckoutIntegrationTests {
     @Autowired CompanyPricingService pricing;
     @Autowired ProductService products;

@@ -23,7 +23,7 @@ AI Recharge 数字商品商城，前后端在同一仓库管理。
 
 ## 本地开发
 
-准备 Java 22、Maven 3.9+、Node.js 22、pnpm 10.29.3、PostgreSQL。后端配置见 `apps/api/src/main/resources/application.yml` 和 `.env.example`。通过环境变量设置数据库、JWT 和邮件配置，不要提交真实凭据。
+准备 Java 22、Maven 3.9+、Node.js 22、pnpm 10.29.3 和 MySQL 8.4。后端配置见 `apps/api/src/main/resources/application.yml` 和 `.env.example`。通过环境变量配置数据库、JWT 和邮件。现有 PostgreSQL 实例继续使用原 JDBC 地址，迁移样本核对完成后才切换地址。
 
 ```powershell
 # 后端：在当前终端设置 DB_URL、DB_USERNAME、DB_PASSWORD、JWT_SECRET 等变量
@@ -39,7 +39,7 @@ pnpm dev:web
 
 本机已有 `start-local.cmd` / `stop-local.cmd` 辅助脚本，依赖本机 `.local` 内的运行环境。`.local`、数据库、上传文件、登录信息和构建产物不进入 Git，新克隆环境使用上面的标准开发方式。
 
-本地启动脚本从 `.local/runtime-config.json` 的 `dbName` 和 `dbUsername` 读取现有 PostgreSQL 数据库名和数据库账号。启动 API 需提供 `JWT_SECRET`，更新已有实例时沿用原密钥。邮件中的订单查询链接使用 `MAIL_SITE_URL` 指定的商城地址。
+本地启动脚本读取 `.local/runtime-config.json` 中的 `dbUrl`、`dbUsername`、`dbPassword` 和 `jwtSecret`。MySQL 服务独立运行。旧本机配置只包含 `dbName` 时，仍沿用本机 PostgreSQL 连接。更新已有实例时沿用原 JWT 密钥，邮件链接使用 `MAIL_SITE_URL`。
 
 ### 模拟支付测试
 

@@ -29,7 +29,7 @@ import java.util.concurrent.*;
 
 @SpringBootTest(
         properties = {
-            "spring.datasource.url=jdbc:h2:mem:recharge-tests;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
+            "spring.datasource.url=jdbc:h2:mem:recharge-tests;DB_CLOSE_DELAY=-1",
             "recharge.enabled=true",
             "payment.mock-enabled=true",
             "RECHARGE_TOKEN_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",

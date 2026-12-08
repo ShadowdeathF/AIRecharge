@@ -1,15 +1,27 @@
-# 商城与 KC 隔离实例
+# 商城与 KC 的 MySQL 8.4 隔离部署
 
-联调 Compose 项目使用独立卷，网关只发布到宿主机回环接口。用 SSH 转发进入，不使用原商城的发布目录。使用审核过的镜像摘要设置 STAGING_WEB_IMAGE、STAGING_API_IMAGE、STAGING_KC_IMAGE、STAGING_POSTGRES_IMAGE 和 STAGING_NGINX_IMAGE。PostgreSQL 使用 17 系列镜像，Web 构建时设置 NEXT_PUBLIC_KC_REDEMPTION_ENABLED=true。上游 KC 镜像来自 ShadowdeathF/KC-PAY-GPT 的当前 Dockerfile。
+## 启动
 
-节点部署前准备 secrets/api.env、secrets/orion-signing-private.pem、secrets/postgres-password 和 secrets/kc/。API env 应设置 DB_PASSWORD、JWT_SECRET、KC_MERCHANT_ID、KC_SIGNING_KEY_ID 和精确的 CORS_ALLOWED_ORIGINS，必要时设置 RATE_LIMIT_TRUSTED_PROXIES。数据库密码与 postgres-password 内容一致。KC principals.json 的公钥路径使用 /run/kc-config/ 下的容器路径。生产卡台配置保存在单独的运维目录。按各镜像的运行用户分配最小读取权限，KC 镜像使用 UID 1000。验证 SSH 隧道浏览器实际访问的 origin 后再启动测试。
+在 KC-Middleware 的 **Verify the Orion and KC container stack** 工作流指定公开商城仓库的完整提交 SHA。流水线用 MySQL 8.4 和实际商城、KC 容器运行浏览器验收，然后发布 `orion-kc-staging-images`。包内包含两个仓库的提交 SHA、五个 Linux/amd64 镜像及镜像 ID、部署脚本和 SHA-256 清单。
 
-运行 `docker compose config --quiet` 检查配置，接着执行 `docker compose up -d`。用网关的 `/api/categories` 检查 API，并用 `docker compose ps` 核对 KC 的健康状态。API 和 KC 共用网络命名空间，替换 API 镜像时一起重建这两个服务。浏览器所在机器也需要把宿主机 3090 的联调端口留给本地签名回执验证。该端口只在 API 的容器命名空间内监听，可在容器内运行签名回执步骤，或通过已授权的管理通道做回环转发。
+把通过验收的 artifact 解压到固定的空目录，例如 `/opt/orion-kc-mysql`。服务器需要 x86_64 Linux、Docker Compose v2、Bash、OpenSSL、curl 和 flock。在解压目录运行：
 
-准备互相独立的测试买家、使用普通 CDK 交付的测试商品和至少两张发给同一商城的 KC 卡密。测试需要空闲的测试履约队列，并产生一笔模拟支付订单。两名买家从同一浏览器节点执行时，流量集中在同一 IP。联调实例可将 `rate_limit_per_second` 单独设置至 100 后启动 API。现网限流按实际网关及流量策略设置。
+```bash
+sudo bash ops/deploy.sh
+```
 
-从商城仓库根目录执行 `node --test apps/web/tests/browser/kc-live.cjs`。设置 `WEB_TEST_URL` 和 `KC_TEST_URL` 指向本机回环或回环隧道，设置 `KC_TEST_CRYPTO_MODULE` 指向 KC 仓库的 `src/crypto.cjs`。测试履约方通过 `KC_TEST_FULFILLER_KEY`、`KC_TEST_FULFILLER_ID`、`KC_TEST_FULFILLER_KID` 配置。买家、第二名买家、商品和邮箱使用脚本顶部检查的 `KC_TEST_BUYER`、`KC_TEST_BUYER_PASSWORD`、`KC_TEST_OTHER_BUYER`、`KC_TEST_OTHER_PASSWORD`、`KC_TEST_PRODUCT_ID`、`KC_TEST_EMAIL`。从秘密存储向进程注入测试凭据。已有 Chrome 时可用 `CHROME_PATH` 指定程序，独立安装 Playwright 时可用 `PLAYWRIGHT_PATH` 指定模块。
+脚本先校验包和镜像 ID，按需载入镜像，再启动独立 Compose 项目 `orion-kc-mysql`。它检查 MySQL 应用账号可执行查询、KC 容器健康以及商城首页和分类 API 可访问。默认入口为 `http://127.0.0.1:13919/`，通过 SSH 隧道访问。需要不同的回环端口时，从首次部署起使用 `sudo env STAGING_PORT=13920 bash ops/deploy.sh`。浏览器实际 origin 与默认回环地址不一致时，同一条命令可显式设置 `STAGING_ORIGIN`。
 
-已用 Windows 的 Next.js 生产构建、Spring Boot 发布包、独立 PostgreSQL 17 和真实 KC 进程执行该用例。设置 `KC_TEST_QUANTITY=1` 可核验单份订单，默认值 `2` 核验双份订单，两种均通过。测试不拦截商城 API，模拟支付经商城后端入账，测试履约方走 KC 的正式签名接口，回执保存在中台账本。真实付款和线上账号授权另行验收。停止时使用 `docker compose stop` 保留测试数据，备份后才清理测试卷。
+数据库、上传和 KC 账本各有独立数据卷。网关是唯一发布宿主机端口的服务。商城 API 和 KC 共用一个容器网络命名空间，API 通过 `127.0.0.1:3090` 访问 KC。外部零售支付、邮件和自动充值需要另行配置。默认关闭模拟支付，容器验收工作流显式启用后，使用独立的测试商品和一次性测试买家。
 
-设置 `KC_TEST_CARD_PLATFORM=orbitcard` 会让该用例在回传权益前执行真实 KC 卡台适配代码。模拟卡台使用本机 HTTP 接口独立校验 OrbitCard 签名，并在首次受理后断开响应。测试要求每份兑换绑定一次开卡，使用同一个幂等键找回原结果之后才回传模拟权益。该用例需要 KC 仓库的卡台写操作模块。浏览器、商城、KC 和数据库仍使用实际进程。测试请求只发给本机模拟卡台。
+## 重跑与恢复
+
+首次启动在 `ops/secrets/` 生成数据库口令、JWT 密钥、商城和测试履约方签名密钥及账本记录密钥。脚本按容器实际用户设置挂载权限。重复执行同一条部署命令时使用原密钥和数据卷。升级时用新包更新原目录的发布文件，保留 `ops/secrets/`。数据库卷已存在时必须同时保留原口令。
+
+在部署主机用 `sudo docker ps --filter label=com.docker.compose.project=orion-kc-mysql` 查看容器。发布文件、三个卷和密钥目录应一并备份。隔离实例关闭二进制日志，数据库恢复使用单独提供的备份。
+
+## 浏览器验收
+
+CI 从空数据库启动，生成两名买家的随机密码和 BCrypt 哈希，并通过 MySQL 写入独立的 CDK 测试商品和五张签发给该商城的卡密。浏览器完成单份及双份模拟支付、发码、兑换和查单。签名测试履约方只访问回环代理，OrbitCard 使用独立签名校验的 HTTP 模拟端，覆盖首次受理后的断线及同一幂等键恢复。
+
+手动复测从商城根目录执行 `node --test apps/web/tests/browser/kc-live.cjs`。根据测试脚本顶部设置商城和 KC 回环地址、两名测试买家、商品 UUID、商城订单邮箱及履约签名身份。使用 `KC_TEST_QUANTITY=1` 测试单份，默认测试双份。 `KC_TEST_CARD_PLATFORM=orbitcard` 启用卡台模拟恢复验证。真实付款、开卡和线上账号授权需要分别验收。

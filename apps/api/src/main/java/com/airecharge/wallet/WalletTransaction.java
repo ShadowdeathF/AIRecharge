@@ -6,6 +6,7 @@ import jakarta.persistence.*;
 
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.Check;
 
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -16,6 +17,7 @@ import java.util.UUID;
         uniqueConstraints =
                 @UniqueConstraint(
                         columnNames = {"user_id", "transaction_type", "business_order_id"}))
+@Check(constraints = "amount <> 0 and balance_before + amount = balance_after and balance_after >= 0 and frozen_after >= 0")
 @Getter
 @Setter
 public class WalletTransaction extends BaseEntity {

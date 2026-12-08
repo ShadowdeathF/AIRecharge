@@ -1,35 +1,32 @@
 package com.airecharge.repository;
 
 import com.airecharge.entity.OperationLog;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.UUID;
 
-public interface OperationLogRepository extends JpaRepository<OperationLog, UUID> {
+public interface OperationLogRepository extends JpaRepository<OperationLog, UUID>, JpaSpecificationExecutor<OperationLog> {
 
-    @Query(value = "SELECT * FROM operation_logs o WHERE " +
-            "(CAST(:userId AS uuid) IS NULL OR o.user_id = CAST(:userId AS uuid)) " +
-            "AND (CAST(:action AS text) IS NULL OR o.action LIKE CAST(:action AS text) || '%') " +
-            "AND (CAST(:targetType AS text) IS NULL OR o.target_type = CAST(:targetType AS text)) " +
-            "AND (CAST(:startDate AS timestamp) IS NULL OR o.created_at >= CAST(:startDate AS timestamp)) " +
-            "AND (CAST(:endDate AS timestamp) IS NULL OR o.created_at <= CAST(:endDate AS timestamp)) " +
-            "ORDER BY o.created_at DESC",
-            countQuery = "SELECT COUNT(*) FROM operation_logs o WHERE " +
-            "(CAST(:userId AS uuid) IS NULL OR o.user_id = CAST(:userId AS uuid)) " +
-            "AND (CAST(:action AS text) IS NULL OR o.action LIKE CAST(:action AS text) || '%') " +
-            "AND (CAST(:targetType AS text) IS NULL OR o.target_type = CAST(:targetType AS text)) " +
-            "AND (CAST(:startDate AS timestamp) IS NULL OR o.created_at >= CAST(:startDate AS timestamp)) " +
-            "AND (CAST(:endDate AS timestamp) IS NULL OR o.created_at <= CAST(:endDate AS timestamp))",
-            nativeQuery = true)
-    Page<OperationLog> findByFilters(@Param("userId") UUID userId,
-                                     @Param("action") String action,
-                                     @Param("targetType") String targetType,
-                                     @Param("startDate") LocalDateTime startDate,
-                                     @Param("endDate") LocalDateTime endDate,
-                                     Pageable pageable);
+    default Page<OperationLog> findByFilters(UUID userId, String action, String targetType,
+                                             LocalDateTime startDate, LocalDateTime endDate, Pageable pageable) {
+        Pageable sorted = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+                Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+        return findAll((log, query, cb) -> {
+            var predicates = new ArrayList<Predicate>();
+            if (userId != null) predicates.add(cb.equal(log.get("userId"), userId));
+            if (action != null) predicates.add(cb.like(log.get("action"), action + "%"));
+            if (targetType != null) predicates.add(cb.equal(log.get("targetType"), targetType));
+            if (startDate != null) predicates.add(cb.greaterThanOrEqualTo(log.get("createdAt"), startDate));
+            if (endDate != null) predicates.add(cb.lessThanOrEqualTo(log.get("createdAt"), endDate));
+            return cb.and(predicates.toArray(Predicate[]::new));
+        }, sorted);
+    }
 }

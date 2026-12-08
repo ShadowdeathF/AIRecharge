@@ -26,7 +26,7 @@ import java.util.*;
 @org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 @SpringBootTest(
         properties =
-                "spring.datasource.url=jdbc:h2:mem:checkout_durability;DB_CLOSE_DELAY=-1;MODE=PostgreSQL")
+                "spring.datasource.url=jdbc:h2:mem:checkout_durability;DB_CLOSE_DELAY=-1")
 class GatewayCheckoutDurabilityTests {
     @Autowired org.springframework.test.web.servlet.MockMvc mvc;
     @Autowired com.fasterxml.jackson.databind.ObjectMapper json;

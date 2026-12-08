@@ -14,7 +14,7 @@ import java.util.concurrent.*;
 import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:finance_concurrency;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;LOCK_TIMEOUT=10000")
+@SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:finance_concurrency;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000")
 class FinanceConcurrencyTests {
     @Autowired ProcurementService procurement;
     @Autowired CompanyPricingService companies;

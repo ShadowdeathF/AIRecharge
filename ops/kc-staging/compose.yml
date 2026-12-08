@@ -1,69 +1,109 @@
-name: orion-kc-it
+name: orion-kc-mysql
 services:
   gateway:
     image: ${STAGING_NGINX_IMAGE:?Set the pinned Nginx image}
-    depends_on: [web, api]
+    pull_policy: never
+    depends_on:
+      web:
+        condition: service_started
+        restart: true
+      api:
+        condition: service_started
+        restart: true
     ports:
       - "127.0.0.1:${STAGING_PORT:-13919}:8080"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    mem_limit: 48m
     restart: unless-stopped
 
   web:
     image: ${STAGING_WEB_IMAGE:?Build the Web image with the KC redemption build argument}
+    pull_policy: never
     environment:
       BACKEND_URL: http://api:8083
+      NODE_OPTIONS: --max-old-space-size=112
+    mem_limit: 192m
+    memswap_limit: 256m
     restart: unless-stopped
 
   api:
     image: ${STAGING_API_IMAGE:?Set the pinned Orion API image}
+    pull_policy: never
     depends_on:
       db:
         condition: service_healthy
     env_file: ./secrets/api.env
     environment:
-      DB_URL: jdbc:postgresql://db:5432/orion_stage
+      DB_URL: jdbc:mysql://db:3306/orion_stage?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true
       DB_USERNAME: orion_stage
+      CORS_ALLOWED_ORIGINS: ${STAGING_ORIGIN:-http://127.0.0.1:13919}
       MAIL_ENABLED: "false"
-      PAYMENT_MOCK_ENABLED: "true"
+      PAYMENT_MOCK_ENABLED: ${STAGING_PAYMENT_MOCK_ENABLED:-false}
+      RECHARGE_ENABLED: "false"
       KC_REDEMPTION_ENABLED: "true"
       KC_BASE_URL: http://127.0.0.1:3090
       KC_SIGNING_KEY_FILE: /run/staging-keys/orion-signing-private.pem
       UPLOAD_PATH: /app/uploads
+      JAVA_TOOL_OPTIONS: -XX:ActiveProcessorCount=2 -Xms64m -Xmx192m
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "2"
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "8"
     volumes:
       - ./secrets/orion-signing-private.pem:/run/staging-keys/orion-signing-private.pem:ro
       - uploads:/app/uploads
+    mem_limit: 448m
+    memswap_limit: 640m
     restart: unless-stopped
 
   kc:
     image: ${STAGING_KC_IMAGE:?Set the pinned KC middleware image}
+    pull_policy: never
     network_mode: service:api
-    depends_on: [api]
+    depends_on:
+      api:
+        condition: service_started
+        restart: true
     environment:
       KC_CONFIG: /run/kc-config/principals.json
       PORT: "3090"
     volumes:
       - ./secrets/kc:/run/kc-config:ro
       - kc-ledger:/var/lib/kc
+    mem_limit: 128m
+    memswap_limit: 160m
     restart: unless-stopped
 
   db:
-    image: ${STAGING_POSTGRES_IMAGE:?Set the pinned PostgreSQL image}
+    image: ${STAGING_MYSQL_IMAGE:?Set the pinned MySQL 8.4 image}
+    pull_policy: never
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_as_cs
+      - --innodb-buffer-pool-size=64M
+      - --max-connections=32
+      - --performance-schema=OFF
+      - --mysqlx=OFF
+      - --skip-log-bin
     environment:
-      POSTGRES_DB: orion_stage
-      POSTGRES_USER: orion_stage
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      MYSQL_DATABASE: orion_stage
+      MYSQL_USER: orion_stage
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD_FILE: /run/orion-db-secrets/root-password
+      MYSQL_PASSWORD_FILE: /run/orion-db-secrets/app-password
     volumes:
-      - ./secrets/postgres-password:/run/secrets/postgres-password:ro
-      - postgres:/var/lib/postgresql/data
+      - ./secrets/mysql:/run/orion-db-secrets:ro
+      - mysql:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "orion_stage", "-d", "orion_stage"]
+      test: ["CMD", "mysql", "--defaults-extra-file=/run/orion-db-secrets/client.cnf", "--execute=SELECT 1"]
       interval: 5s
       timeout: 4s
-      retries: 15
+      retries: 24
+      start_period: 15s
+    mem_limit: 384m
+    memswap_limit: 512m
     restart: unless-stopped
 
 volumes:
-  postgres:
+  mysql:
   kc-ledger:
   uploads:

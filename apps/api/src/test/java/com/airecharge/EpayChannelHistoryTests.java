@@ -15,7 +15,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:channel_history;MODE=PostgreSQL")
+@SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:channel_history")
 @Transactional
 class EpayChannelHistoryTests {
     @Autowired PaymentService payments;

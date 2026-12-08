@@ -2,11 +2,16 @@ package com.airecharge.repository;
 
 import com.airecharge.constant.CardKeyStatus;
 import com.airecharge.entity.CardKey;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
@@ -14,30 +19,35 @@ import java.util.UUID;
 
 public interface CardKeyRepository extends JpaRepository<CardKey, UUID>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<CardKey> {
 
-    @Query(value = "SELECT * FROM card_keys WHERE product_id = :productId " +
-            "AND ((CAST(:specId AS uuid) IS NULL AND spec_id IS NULL) OR spec_id = CAST(:specId AS uuid)) " +
-            "AND provider_code IS NULL AND status = 'AVAILABLE' ORDER BY created_at ASC LIMIT :count " +
-            "FOR UPDATE SKIP LOCKED", nativeQuery = true)
-    List<CardKey> findAndLockAvailable(@Param("productId") UUID productId,
-                                       @Param("specId") UUID specId,
-                                       @Param("count") int count);
+    String MATCHING_STOCK = "k.productId=:productId and " +
+            "((:hasSpec=false and k.specId is null) or k.specId=:specId) and " +
+            "((:hasProvider=false and k.providerCode is null) or k.providerCode=:provider) and " +
+            "k.status=com.airecharge.constant.CardKeyStatus.AVAILABLE";
 
-    @Query(value = """
-            SELECT * FROM card_keys WHERE product_id = :productId AND provider_code = :provider
-            AND ((CAST(:specId AS uuid) IS NULL AND spec_id IS NULL) OR spec_id = CAST(:specId AS uuid))
-            AND status = 'AVAILABLE' ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
-            """, nativeQuery = true)
-    List<CardKey> lockRechargeKey(UUID productId, UUID specId, String provider);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "-2"))
+    @Query("select k from CardKey k where " + MATCHING_STOCK + " order by k.createdAt,k.id")
+    List<CardKey> lockAvailable(UUID productId, UUID specId, boolean hasSpec,
+                               String provider, boolean hasProvider, Pageable limit);
+
+    default List<CardKey> findAndLockAvailable(UUID productId, UUID specId, int count) {
+        return lockAvailable(productId, specId, specId != null, null, false, PageRequest.of(0, count));
+    }
+
+    default List<CardKey> lockRechargeKey(UUID productId, UUID specId, String provider) {
+        return lockAvailable(productId, specId, specId != null, provider, true, PageRequest.of(0, 1));
+    }
 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select k from CardKey k where k.id=:id")
     java.util.Optional<CardKey> lockKey(UUID id);
 
-    @Query("select count(k) from CardKey k where k.productId=:productId and " +
-           "((cast(:specId as uuid) is null and k.specId is null) or k.specId=:specId) and " +
-           "((cast(:provider as string) is null and k.providerCode is null) or k.providerCode=:provider) and " +
-           "k.status=com.airecharge.constant.CardKeyStatus.AVAILABLE")
-    long availableFor(UUID productId, UUID specId, String provider);
+    @Query("select count(k) from CardKey k where " + MATCHING_STOCK)
+    long countAvailable(UUID productId, UUID specId, boolean hasSpec, String provider, boolean hasProvider);
+
+    default long availableFor(UUID productId, UUID specId, String provider) {
+        return countAvailable(productId, specId, specId != null, provider, provider != null);
+    }
 
     @Query("select k from CardKey k where k.orderId=:orderId and k.providerCode is null " +
            "and k.status=com.airecharge.constant.CardKeyStatus.SOLD and exists (select i.id from OrderItem i " +

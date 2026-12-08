@@ -4,10 +4,12 @@ import com.airecharge.finance.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 @Component @RequiredArgsConstructor
+@ConditionalOnProperty(name = "app.bootstrap.enabled", havingValue = "true", matchIfMissing = true)
 public class FinanceBootstrap implements ApplicationRunner {
     private final FinanceControlRepository control;
     private final FinancePersonRepository people;

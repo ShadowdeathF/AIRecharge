@@ -2,17 +2,19 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $local = Join-Path $root '.local'
 $config = Get-Content (Join-Path $local 'runtime-config.json') -Raw | ConvertFrom-Json
-if (!$config.dbName -or !$config.dbUsername) { throw 'Set dbName and dbUsername in .local/runtime-config.json to the existing PostgreSQL database and role.' }
+if (!$config.dbUsername -or (!$config.dbUrl -and !$config.dbName)) { throw 'Set dbUrl and dbUsername in .local/runtime-config.json.' }
 $pgBin = Join-Path $local 'tools\pgsql\bin'
 $pgData = Join-Path $local 'postgres-data'
 
-& (Join-Path $pgBin 'pg_ctl.exe') -D $pgData status *> $null
-if ($LASTEXITCODE -ne 0) {
-    if (Get-NetTCPConnection -State Listen -LocalPort 5543 -ErrorAction SilentlyContinue) { throw 'Port 5543 is occupied.' }
-    $pg = Start-Process -FilePath (Join-Path $pgBin 'pg_ctl.exe') -ArgumentList @('-D',('"'+$pgData+'"'),'-l',('"'+(Join-Path $local 'postgres.log')+'"'),'-w','-t','45','start') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $local 'pg-start.stdout.log') -RedirectStandardError (Join-Path $local 'pg-start.stderr.log')
-    $pg.WaitForExit()
+if (!$config.dbUrl) {
     & (Join-Path $pgBin 'pg_ctl.exe') -D $pgData status *> $null
-    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL did not start. Check .local/pg-start.stderr.log.' }
+    if ($LASTEXITCODE -ne 0) {
+        if (Get-NetTCPConnection -State Listen -LocalPort 5543 -ErrorAction SilentlyContinue) { throw 'Port 5543 is occupied.' }
+        $pg = Start-Process -FilePath (Join-Path $pgBin 'pg_ctl.exe') -ArgumentList @('-D',('"'+$pgData+'"'),'-l',('"'+(Join-Path $local 'postgres.log')+'"'),'-w','-t','45','start') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $local 'pg-start.stdout.log') -RedirectStandardError (Join-Path $local 'pg-start.stderr.log')
+        $pg.WaitForExit()
+        & (Join-Path $pgBin 'pg_ctl.exe') -D $pgData status *> $null
+        if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL did not start. Check .local/pg-start.stderr.log.' }
+    }
 }
 
 $apiRecord = Join-Path $local 'api-process.json'
@@ -25,7 +27,7 @@ if (Test-Path $apiRecord) {
 }
 if (!$apiRunning) {
     if (Get-NetTCPConnection -State Listen -LocalPort 8103 -ErrorAction SilentlyContinue) { throw 'Port 8103 is occupied.' }
-    $env:DB_URL = "jdbc:postgresql://127.0.0.1:5543/$($config.dbName)"
+    $env:DB_URL = if ($config.dbUrl) { $config.dbUrl } else { "jdbc:postgresql://127.0.0.1:5543/$($config.dbName)" }
     $env:DB_USERNAME = $config.dbUsername
     $env:DB_PASSWORD = $config.dbPassword
     $env:JWT_SECRET = $config.jwtSecret

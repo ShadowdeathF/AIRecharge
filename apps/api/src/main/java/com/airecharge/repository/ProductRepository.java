@@ -12,6 +12,10 @@ import java.util.UUID;
 
 public interface ProductRepository extends JpaRepository<Product, UUID> {
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Product p where p.id=:id")
+    java.util.Optional<Product> lockForImport(UUID id);
+
     // 首页商品列表 — 无搜索词
     @Query("SELECT p FROM Product p WHERE p.isDeleted = 0 AND p.enabled = true " +
             "AND (:categoryId IS NULL OR p.categoryId = :categoryId)")

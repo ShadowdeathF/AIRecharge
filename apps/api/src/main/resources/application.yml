@@ -42,6 +42,9 @@ spring:
       mail:
         smtp:
           auth: true
+          connectiontimeout: ${MAIL_SMTP_CONNECT_TIMEOUT_MS:5000}
+          timeout: ${MAIL_SMTP_READ_TIMEOUT_MS:10000}
+          writetimeout: ${MAIL_SMTP_WRITE_TIMEOUT_MS:10000}
           ssl:
             enable: true
   servlet:
@@ -59,7 +62,10 @@ payment:
   mock-enabled: ${PAYMENT_MOCK_ENABLED:false}
 
 security:
-  password-plain: ${PASSWORD_PLAIN:true}  # true=明文密码(开发用), false=BCrypt(生产用)
+  password-plain: ${PASSWORD_PLAIN:false}  # 仅用于旧明文密码在成功登录时升级
+
+recharge:
+  enabled: ${RECHARGE_ENABLED:false}
 
 # Upload
 upload:

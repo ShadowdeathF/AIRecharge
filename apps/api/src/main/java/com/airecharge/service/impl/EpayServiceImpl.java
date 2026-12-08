@@ -27,10 +27,35 @@ public class EpayServiceImpl implements EpayService {
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
+    private static java.net.URI https(String value) {
+        try {
+            java.net.URI uri = java.net.URI.create(value);
+            if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
+                    && uri.getRawUserInfo() == null && uri.getRawFragment() == null) return uri;
+        } catch (IllegalArgumentException invalid) {
+            // Return the same error without echoing URLs or credentials.
+        }
+        throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "支付渠道 HTTPS 地址无效");
+    }
+
+    private static String gateway(String value) {
+        var uri = https(value);
+        if (uri.getRawQuery() != null) throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "网关根地址不能带查询参数");
+        return value.endsWith("/") ? value : value + "/";
+    }
+
+    private static String checkoutLink(String value) {
+        if (value == null || value.isBlank()) return null;
+        String safe = com.airecharge.utils.PaymentLinks.safe(value);
+        if (safe == null) throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "网关返回了无效支付链接");
+        return safe;
+    }
+
     @Override
     public EpayResult createPayment(ChannelConfig config, String outTradeNo, String type, String name, BigDecimal money, String clientIp, String device) {
         // 动态拼接 return_url：基础 URL + orderId 查询参数，使 epay 回跳到订单查询页
-        String baseReturnUrl = config.returnUrl();
+        String baseReturnUrl = https(config.returnUrl()).toString();
+        https(config.notifyUrl());
         String dynamicReturnUrl = baseReturnUrl + (baseReturnUrl.contains("?") ? "&" : "?") + "orderId=" + outTradeNo;
 
         Map<String, String> params = new LinkedHashMap<>();
@@ -58,73 +83,53 @@ public class EpayServiceImpl implements EpayService {
         headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
         HttpEntity<MultiValueMap<String, String>> request = new HttpEntity<>(formData, headers);
 
-        String url = config.apiUrl() + (config.apiUrl().endsWith("/") ? "" : "/") + "mapi.php";
+        String url = gateway(config.apiUrl()) + "mapi.php";
 
-        // 带重试的网络调用（最多重试 2 次，间隔 1 秒）
-        int maxRetries = 2;
-        Exception lastException = null;
+        try {
+            ResponseEntity<String> response = restTemplate.postForEntity(url, request, String.class);
+            String responseBody = response.getBody();
 
-        for (int attempt = 0; attempt <= maxRetries; attempt++) {
-            try {
-                if (attempt > 0) {
-                    log.info("Epay API retry attempt {}/{}", attempt, maxRetries);
-                    Thread.sleep(1000);
-                }
-
-                ResponseEntity<String> response = restTemplate.postForEntity(url, request, String.class);
-                String responseBody = response.getBody();
-
-                if (responseBody == null || responseBody.isBlank()) {
-                    log.error("Epay API returned null/empty body");
-                    throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：响应为空");
-                }
-
-                log.debug("Epay API raw response: {}", responseBody);
-
-                Map<String, Object> body;
-                try {
-                    body = objectMapper.readValue(responseBody, new TypeReference<>() {});
-                } catch (Exception parseEx) {
-                    log.error("Epay API response is not valid JSON: {}", responseBody);
-                    throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：响应格式异常");
-                }
-
-                int code = body.get("code") instanceof Number n ? n.intValue() : -1;
-                String msg = body.get("msg") != null ? body.get("msg").toString() : "";
-                String tradeNo = body.get("trade_no") != null ? body.get("trade_no").toString() : "";
-                String payUrl = body.get("payurl") != null ? body.get("payurl").toString() : null;
-                String qrcode = body.get("qrcode") != null ? body.get("qrcode").toString() : null;
-                String urlscheme = body.get("urlscheme") != null ? body.get("urlscheme").toString() : null;
-
-                log.info("Epay API response: code={}, msg={}, tradeNo={}, payUrl={}, qrcode={}", code, msg, tradeNo, payUrl, qrcode);
-
-                if (code != 1) {
-                    // 业务错误不重试
-                    log.error("Epay API error: code={}, msg={}", code, msg);
-                    throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：" + msg);
-                }
-
-                String resultQrcode = qrcode != null ? qrcode : urlscheme;
-
-                // 网关未返回 payUrl 且为移动端请求时，将 qrcode（收银台页面 URL）作为 H5 跳转入口
-                String effectivePayUrl = payUrl;
-                if (effectivePayUrl == null && device != null && !"pc".equals(device) && resultQrcode != null) {
-                    effectivePayUrl = resultQrcode;
-                    log.info("Epay: gateway returned no payUrl, using qrcode URL as mobile redirect: {}", effectivePayUrl);
-                }
-
-                return new EpayResult(code, msg, tradeNo, effectivePayUrl, resultQrcode);
-
-            } catch (BusinessException e) {
-                throw e; // 业务异常直接抛出，不重试
-            } catch (Exception e) {
-                lastException = e;
-                log.warn("Epay API attempt {} failed: {}", attempt + 1, e.getMessage());
+            if (responseBody == null || responseBody.isBlank()) {
+                log.error("Epay API returned null/empty body");
+                throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：响应为空");
             }
-        }
 
-        log.error("Epay API call failed after {} retries", maxRetries + 1, lastException);
-        throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：网络超时，请重试");
+            Map<String, Object> body;
+            try {
+                body = objectMapper.readValue(responseBody, new TypeReference<>() {});
+            } catch (Exception parseEx) {
+                throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付创建失败：响应格式异常");
+            }
+
+            int code = body.get("code") instanceof Number n ? n.intValue() : -1;
+
+            String tradeNo = body.get("trade_no") != null ? body.get("trade_no").toString() : "";
+            String payUrl = body.get("payurl") != null ? body.get("payurl").toString() : null;
+            String qrcode = body.get("qrcode") != null ? body.get("qrcode").toString() : null;
+            String urlscheme = body.get("urlscheme") != null ? body.get("urlscheme").toString() : null;
+
+            if (code != 1) {
+                // 业务错误不重试
+                log.warn("Epay rejected merchant order {} with code {}", outTradeNo, code);
+                throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付渠道拒绝创建该订单，请核对原订单");
+            }
+
+            String resultQrcode = checkoutLink(qrcode != null ? qrcode : urlscheme);
+
+            // 网关未返回 payUrl 且为移动端请求时，将 qrcode（收银台页面 URL）作为 H5 跳转入口
+            String effectivePayUrl = checkoutLink(payUrl);
+            if (effectivePayUrl == null && device != null && !"pc".equals(device) && resultQrcode != null) {
+                effectivePayUrl = resultQrcode;
+            }
+
+            return new EpayResult(code, "", tradeNo, effectivePayUrl, resultQrcode);
+
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("Epay response unavailable: order={}, cause={}", outTradeNo, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.WEBHOOK_VERIFY_FAIL, "支付响应未确认，请查询原订单");
+        }
     }
 
     @Override
@@ -155,9 +160,9 @@ public class EpayServiceImpl implements EpayService {
 
     @Override
     public OrderQueryResult queryOrder(ChannelConfig config, String outTradeNo) {
-        String url = config.apiUrl() + (config.apiUrl().endsWith("/") ? "" : "/")
-                + "api.php?act=order&pid=" + config.pid() + "&key=" + config.key()
-                + "&out_trade_no=" + outTradeNo;
+        var url = org.springframework.web.util.UriComponentsBuilder.fromUriString(gateway(config.apiUrl())+"api.php")
+                .queryParam("act","order").queryParam("pid","{pid}").queryParam("key","{key}")
+                .queryParam("out_trade_no","{order}").encode().buildAndExpand(config.pid(),config.key(),outTradeNo).toUri();
 
         try {
             ResponseEntity<String> response = restTemplate.getForEntity(url, String.class);
@@ -166,31 +171,29 @@ public class EpayServiceImpl implements EpayService {
                 log.warn("Epay order query returned empty body: outTradeNo={}", outTradeNo);
                 return null;
             }
-            log.debug("Epay order query response: {}", body);
 
             Map<String, Object> result = objectMapper.readValue(body, new TypeReference<>() {});
 
             // 网关返回错误码时（如订单不存在），返回 null
             if (result.containsKey("code") && !Integer.valueOf(1).equals(result.get("code"))) {
-                log.warn("Epay order query error: {}", body);
                 return null;
             }
 
             String tradeStatus = result.get("status") != null ? result.get("status").toString() : null;
             String money = result.get("money") != null ? result.get("money").toString() : null;
             String tradeNo = result.get("trade_no") != null ? result.get("trade_no").toString() : null;
-            return new OrderQueryResult(tradeStatus, money, tradeNo);
+            return new OrderQueryResult(tradeStatus, money, tradeNo, Objects.toString(result.get("out_trade_no"), null), Objects.toString(result.get("pid"), null));
         } catch (Exception e) {
-            log.warn("Epay order query failed: outTradeNo={}, error={}", outTradeNo, e.getMessage());
+            log.warn("Epay order query unavailable: order={}, cause={}", outTradeNo, e.getClass().getSimpleName());
             return null;
         }
     }
 
     @Override
     public boolean verifySign(String merchantKey, Map<String, String> params, String sign) {
-        if (sign == null || sign.isEmpty()) return false;
+        if (sign == null || !sign.matches("[a-fA-F0-9]{32}")) return false;
         String expected = buildSign(merchantKey, params);
-        return expected.equalsIgnoreCase(sign);
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII), sign.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII));
     }
 
     private String md5(String input) {

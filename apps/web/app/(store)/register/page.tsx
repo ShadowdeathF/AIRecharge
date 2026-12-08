@@ -6,8 +6,7 @@ import { useRouter } from "next/navigation"
 import { Eye, EyeOff, UserPlus, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 import { useLocale } from "@/lib/context"
-import { authApi, withMockFallback, getApiErrorMessage, setTurnstileHeaders } from "@/services/api"
-import { mockCaptcha } from "@/lib/mock-data"
+import { authApi, getApiErrorMessage, setTurnstileHeaders } from "@/services/api"
 import { Turnstile, useTurnstile } from "@/components/shared/turnstile"
 
 export default function RegisterPage() {
@@ -30,17 +29,13 @@ export default function RegisterPage() {
   const fetchCaptcha = useCallback(async () => {
     setCaptchaLoading(true)
     try {
-      const result = await withMockFallback(
-        () => authApi.getCaptcha(),
-        () => mockCaptcha()
-      )
+      const result = await authApi.getCaptcha()
       setCaptchaId(result.captcha_id)
       setCaptchaImage(result.captcha_image)
     } catch {
-      // silent fail — use mock
-      const mock = mockCaptcha()
-      setCaptchaId(mock.captcha_id)
-      setCaptchaImage(mock.captcha_image)
+      setCaptchaId("")
+      setCaptchaImage("")
+      toast.error("验证码加载失败，请重新获取")
     } finally {
       setCaptchaLoading(false)
     }
@@ -64,19 +59,13 @@ export default function RegisterPage() {
     setIsLoading(true)
     try {
       setTurnstileHeaders(turnstileToken)
-      await withMockFallback(
-        () => authApi.register({
+      await authApi.register({
           username: form.username.trim(),
           password: form.password,
           email: form.email.trim(),
           captcha_id: captchaId,
           captcha: form.captcha.trim(),
-        }),
-        () => {
-          const { mockRegister } = require("@/lib/mock-data")
-          return mockRegister()
-        }
-      )
+        })
       toast.success(t("auth.registerSuccess"))
       router.push("/login")
     } catch (err: unknown) {

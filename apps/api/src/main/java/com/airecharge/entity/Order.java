@@ -42,7 +42,29 @@ public class Order extends BaseEntity {
     @Column(nullable = false)
     private OrderType orderType;
 
+    /** Public payment state, independent of CDK delivery and upstream entitlements. */
+    public String paymentState() {
+        return switch (status) {
+            case PENDING -> (paymentUrl != null || qrcodeUrl != null || epayTradeNo != null) ? "PAYING" : "UNPAID";
+            case PAID, DELIVERED -> "PAID";
+            case EXPIRED -> "CLOSED";
+            case REFUNDED -> "REFUNDED";
+        };
+    }
+
+    @Column(columnDefinition = "boolean default false", nullable = false)
+    private boolean invoiceRequested;
+
     private String paymentMethod;
+
+    private UUID epayRevisionId;
+
+    // A null snapshot identifies historical payments with unknown fees.
+    @Column(precision = 8, scale = 6)
+    private BigDecimal paymentFeeRate;
+
+    @Column(precision = 12, scale = 2)
+    private BigDecimal paymentFeeAmount;
 
     private int pointsDeducted = 0;
 
@@ -90,4 +112,9 @@ public class Order extends BaseEntity {
     /** 链上交易哈希（支付成功后填充） */
     @Column(unique = true)
     private String usdtTxId;
+
+    private LocalDateTime fulfillmentCheckAt;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String guestReceiptSalt;
 }

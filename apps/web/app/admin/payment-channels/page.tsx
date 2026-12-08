@@ -5,8 +5,8 @@ import { Plus, Edit, Trash2, ToggleLeft, ToggleRight, X, AlertCircle, ChevronDow
 import { cn } from "@/lib/utils"
 import { useLocale } from "@/lib/context"
 import { toast } from "sonner"
-import { adminPaymentApi, withMockFallback } from "@/services/api"
-import { mockPaymentChannels } from "@/lib/mock-data"
+import { adminPaymentApi } from "@/services/api"
+import { PaymentCallbacks } from "@/components/admin/payment-callbacks"
 import { Modal } from "@/components/ui/modal"
 import type { PaymentChannelItem, PaymentChannelConfig, ProviderType } from "@/types"
 
@@ -106,7 +106,7 @@ export default function AdminPaymentChannelsPage() {
     channel_code: "",
     channel_name: "",
     is_enabled: true,
-    sort_order: "",
+    sort_order: "", fee_rate: "0",
   })
   const [configData, setConfigData] = useState<Record<string, string>>({})
   const [formErrors, setFormErrors] = useState<Record<string, boolean>>({})
@@ -140,10 +140,7 @@ export default function AdminPaymentChannelsPage() {
 
   const fetchChannels = async () => {
     try {
-      const data = await withMockFallback(
-        () => adminPaymentApi.getList(),
-        () => [...mockPaymentChannels]
-      )
+      const data = await adminPaymentApi.getList()
       setChannels(data)
     } catch {
       setChannels([])
@@ -161,7 +158,7 @@ export default function AdminPaymentChannelsPage() {
       channel_code: channel.channel_code,
       channel_name: channel.channel_name,
       is_enabled: channel.is_enabled,
-      sort_order: String(channel.sort_order),
+      sort_order: String(channel.sort_order), fee_rate: String(channel.fee_rate ?? 0),
     })
     const config = channel.config_data
     if (config && typeof config === "object") {
@@ -179,7 +176,7 @@ export default function AdminPaymentChannelsPage() {
 
   const handleOpenCreate = () => {
     setEditId(null)
-    setFormData({ provider_type: "", channel_code: "", channel_name: "", is_enabled: true, sort_order: "" })
+    setFormData({ provider_type: "", channel_code: "", channel_name: "", is_enabled: true, sort_order: "", fee_rate: "0" })
     setConfigData({})
     setShowKeys(false)
     setShowModal(true)
@@ -188,7 +185,7 @@ export default function AdminPaymentChannelsPage() {
   const handleCloseModal = () => {
     setShowModal(false)
     setEditId(null)
-    setFormData({ provider_type: "", channel_code: "", channel_name: "", is_enabled: true, sort_order: "" })
+    setFormData({ provider_type: "", channel_code: "", channel_name: "", is_enabled: true, sort_order: "", fee_rate: "0" })
     setConfigData({})
     setProviderDropdownOpen(false)
     setChannelDropdownOpen(false)
@@ -253,28 +250,24 @@ export default function AdminPaymentChannelsPage() {
 
     try {
       if (editId) {
-        await withMockFallback(
-          () => adminPaymentApi.update(editId, {
+        await adminPaymentApi.update(editId, {
             channel_name: formData.channel_name,
             provider_type: formData.provider_type,
             config_data: hasConfig ? configObj : {},
             is_enabled: formData.is_enabled,
+            fee_rate: Number(formData.fee_rate),
             sort_order: parseInt(formData.sort_order) || 0,
-          }),
-          () => null
-        )
+          })
       } else {
-        await withMockFallback(
-          () => adminPaymentApi.create({
+        await adminPaymentApi.create({
             channel_code: formData.channel_code,
             channel_name: formData.channel_name,
             provider_type: formData.provider_type,
             config_data: hasConfig ? configObj : undefined,
             is_enabled: formData.is_enabled,
+            fee_rate: Number(formData.fee_rate),
             sort_order: parseInt(formData.sort_order) || 0,
-          }),
-          () => null
-        )
+          })
       }
       toast.success("保存成功")
       handleCloseModal()
@@ -288,10 +281,7 @@ export default function AdminPaymentChannelsPage() {
 
   const handleDelete = async (id: string) => {
     try {
-      await withMockFallback(
-        () => adminPaymentApi.delete(id),
-        () => null
-      )
+      await adminPaymentApi.delete(id)
       toast.success("删除成功")
       setShowDeleteConfirm(null)
       await fetchChannels()
@@ -302,10 +292,7 @@ export default function AdminPaymentChannelsPage() {
 
   const handleToggle = async (channel: PaymentChannelItem) => {
     try {
-      await withMockFallback(
-        () => adminPaymentApi.update(channel.id, { is_enabled: !channel.is_enabled }),
-        () => null
-      )
+      await adminPaymentApi.update(channel.id, { is_enabled: !channel.is_enabled })
       toast.success(channel.is_enabled ? "已禁用" : "已启用")
       await fetchChannels()
     } catch (err: unknown) {
@@ -620,6 +607,10 @@ export default function AdminPaymentChannelsPage() {
                 />
               </div>
 
+              <label className="flex flex-col gap-1 text-sm">渠道费率（0.006 表示 0.6%）
+                <input type="number" min="0" max="1" step="0.000001" className="h-10 rounded-lg border bg-background px-3"
+                  value={formData.fee_rate} onChange={e => setFormData({...formData, fee_rate:e.target.value})} />
+              </label>
               {/* Enable toggle */}
               <div className="flex items-center justify-between">
                 <label className="text-sm font-medium text-foreground">{t("admin.enableStatus")}</label>
@@ -659,6 +650,7 @@ export default function AdminPaymentChannelsPage() {
         </div>
       </Modal>
 
+      <PaymentCallbacks/>
       {/* Delete Confirmation Modal */}
       <Modal open={showDeleteConfirm !== null} onClose={() => setShowDeleteConfirm(null)} className="max-w-md">
         <div className="flex flex-col gap-4 p-6">

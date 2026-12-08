@@ -1,3 +1,4 @@
+import { receiptFor } from "@/lib/guest-receipt"
 import { getAuthToken, setAuthToken, clearAuthToken, getGuestToken, setGuestToken, clearGuestToken, getSessionVersion } from "@/lib/tab-session"
 import type {
   ApiResponse,
@@ -163,6 +164,10 @@ export async function request<T>(
     headers["Authorization"] = `Bearer ${token}`
   }
   // 始终发送 session token（购物车等功能需要：JWT 无效/过期时作为身份回退）
+  if (!token && !getSessionToken() && typeof window !== "undefined" &&
+      (path === "/orders" || path === "/orders/from-cart")) {
+    setSessionToken(crypto.randomUUID())
+  }
   const sessionToken = getSessionToken()
   if (sessionToken) {
     headers["X-Session-Token"] = sessionToken
@@ -180,8 +185,11 @@ export async function request<T>(
     headers["X-Turnstile-Token"] = turnstileToken
   }
 
+  const receipt=receiptFor(path,options.body)
+  if(receipt) headers["X-Order-Receipt"]=receipt
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
+    ...(receipt ? { redirect:"error" as const, cache:"no-store" as const, referrerPolicy:"no-referrer" as const } : {}),
     headers,
   })
 
@@ -210,7 +218,13 @@ export async function request<T>(
 
 export async function downloadRequest(path: string): Promise<Blob> {
   const token = getToken()
-  const response = await fetch(`${API_BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  const headers:Record<string,string> = {}
+  if(token) headers.Authorization=`Bearer ${token}`
+  const receipt=receiptFor(path)
+  if(receipt) headers["X-Order-Receipt"]=receipt
+  const sessionToken=getSessionToken()
+  if(/^\/orders\/[\da-f-]+\/export$/i.test(path) && sessionToken) headers["X-Session-Token"]=sessionToken
+  const response=await fetch(`${API_BASE}${path}`, {headers,redirect:receipt?"error":"follow",cache:"no-store"})
   if (response.status === 401) handleUnauthorized(token)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
@@ -219,7 +233,7 @@ export async function downloadRequest(path: string): Promise<Blob> {
   return response.blob()
 }
 
-async function uploadRequest<T>(path: string, formData: FormData): Promise<T> {
+export async function uploadRequest<T>(path: string, formData: FormData): Promise<T> {
   const token = getToken()
   const headers: Record<string, string> = {}
   if (token) {
@@ -265,7 +279,7 @@ export async function withMockFallback<T>(
   try {
     return await apiCall()
   } catch (err) {
-    if (err instanceof ApiError) {
+    if (err instanceof ApiError || process.env.NEXT_PUBLIC_DEMO_FALLBACK !== "true") {
       throw err // business error — let UI handle it
     }
     // Network error (TypeError) or unexpected — fallback to mock
@@ -345,7 +359,7 @@ export const orderApi = {
   createFromCart: (data: CreateCartOrderRequest) =>
     request<CreateOrderResult>("/orders/from-cart", { method: "POST", body: JSON.stringify(data) }),
   getStatus: (orderId: string) =>
-    request<{ order_id: string; status: OrderStatus; expires_at: string; remaining_seconds: number; payment_url?: string; mock_payment?: boolean }>(`/orders/${orderId}/status`),
+    request<{ order_id: string; status: OrderStatus; expires_at: string; remaining_seconds: number; payment_method?: string; payment_url?: string; pay_url?: string; order_type?: string; invoice_requested?:boolean; mock_payment?: boolean }>(`/orders/${orderId}/status`),
   mockPay: (orderId: string) =>
     request<{ order_id: string; status: OrderStatus; mock_payment: boolean }>(`/orders/${orderId}/mock-pay`, { method: "POST" }),
   refreshStatus: (orderId: string) =>
@@ -355,7 +369,7 @@ export const orderApi = {
   deliver: (data: { order_ids: string[] }) =>
     request<DeliverResult[]>("/orders/deliver", { method: "POST", body: JSON.stringify(data) }),
   exportKeys: (orderId: string) =>
-    request<string>(`/orders/${orderId}/export`),
+    downloadRequest(`/orders/${orderId}/export`).then(file=>file.text()),
   repay: (orderId: string, device?: string) =>
     request<import("@/types").PaymentCreateResult>(`/orders/${orderId}/repay`, {
       method: "POST",
@@ -541,9 +555,9 @@ export const adminUserApi = {
 export const adminPaymentApi = {
   getList: () =>
     request<PaymentChannelItem[]>("/admin/payment-channels"),
-  create: (data: { channel_code: string; channel_name: string; provider_type: string; config_data?: Record<string, unknown>; is_enabled?: boolean; sort_order?: number }) =>
+  create: (data: { channel_code: string; channel_name: string; provider_type: string; fee_rate?: number; config_data?: Record<string, unknown>; is_enabled?: boolean; sort_order?: number }) =>
     request<null>("/admin/payment-channels", { method: "POST", body: JSON.stringify(data) }),
-  update: (id: string, data: Partial<{ channel_name: string; provider_type: string; config_data: Record<string, unknown>; is_enabled: boolean; sort_order: number }>) =>
+  update: (id: string, data: Partial<{ channel_name: string; provider_type: string; fee_rate: number; config_data: Record<string, unknown>; is_enabled: boolean; sort_order: number }>) =>
     request<null>(`/admin/payment-channels/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   delete: (id: string) =>
     request<null>(`/admin/payment-channels/${id}`, { method: "DELETE" }),

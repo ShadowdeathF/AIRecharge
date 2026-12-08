@@ -1,6 +1,7 @@
 "use client"
 
 import React from "react"
+import { AccountLinks } from "@/components/store/account-data"
 import { useState } from "react"
 import { User, Lock, Eye, EyeOff, Save } from "lucide-react"
 import { toast } from "sonner"
@@ -29,6 +30,7 @@ export default function ProfilePage() {
     <div className="mx-auto max-w-2xl">
       <h1 className="mb-6 text-xl font-bold text-foreground">{t("profile.title")}</h1>
 
+      <AccountLinks/>
       {/* Tab Navigation */}
       <div className="mb-6 flex rounded-lg bg-muted p-1">
         {tabs.map((tab) => (

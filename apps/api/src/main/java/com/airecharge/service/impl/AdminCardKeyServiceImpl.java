@@ -24,6 +24,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class AdminCardKeyServiceImpl implements AdminCardKeyService {
 
+    private final com.airecharge.recharge.FulfillmentCatalog fulfillment;
     private final CardKeyRepository cardKeyRepository;
     private final CardImportBatchRepository cardImportBatchRepository;
     private final ProductRepository productRepository;
@@ -81,7 +82,7 @@ public class AdminCardKeyServiceImpl implements AdminCardKeyService {
         UUID specId = req.get("spec_id") != null ? UUID.fromString((String) req.get("spec_id")) : null;
         String content = (String) req.get("content");
 
-        productRepository.findById(productId)
+        Product product = productRepository.lockForImport(productId)
                 .filter(p -> p.getIsDeleted() == 0)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PRODUCT_NOT_FOUND, "商品不存在"));
 
@@ -92,6 +93,10 @@ public class AdminCardKeyServiceImpl implements AdminCardKeyService {
                     .orElseThrow(() -> new BusinessException(ErrorCode.SPEC_NOT_FOUND, "规格不存在或不属于该商品"));
         }
 
+        var config = fulfillment.resolve(product,specId);
+        String provider = "AUTO_RECHARGE".equals(config.mode()) ? config.provider() : null;
+        if ("AUTO_RECHARGE".equals(config.mode()) && provider == null)
+            throw com.airecharge.recharge.FulfillmentCatalog.bad("自动履约库存需要供应商");
         String[] lines = content.split("\\r?\\n");
         int total = 0, success = 0, fail = 0;
         StringBuilder failDetail = new StringBuilder();
@@ -102,14 +107,16 @@ public class AdminCardKeyServiceImpl implements AdminCardKeyService {
             if (trimmed.isEmpty()) continue;
             total++;
 
-            if (cardKeyRepository.existsByContentAndProductIdAndSpecId(trimmed, productId, specId)) {
+            if (cardKeyRepository.existsByContentAndProductIdAndSpecId(trimmed, productId, specId) ||
+                    (provider != null && cardKeyRepository.existsByProviderCodeAndContent(provider,trimmed))) {
                 fail++;
-                failDetail.append("重复: ").append(trimmed).append("\n");
+                failDetail.append("重复行 ").append(total).append("\n");
                 continue;
             }
 
             CardKey key = new CardKey();
             key.setProductId(productId);
+            key.setProviderCode(provider);
             key.setSpecId(specId);
             key.setContent(trimmed);
             key.setStatus(CardKeyStatus.AVAILABLE);
@@ -171,10 +178,10 @@ public class AdminCardKeyServiceImpl implements AdminCardKeyService {
     @Override
     @Transactional
     public void invalidateCardKey(UUID id) {
-        CardKey key = cardKeyRepository.findById(id)
+        CardKey key = cardKeyRepository.lockKey(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "卡密不存在"));
-        if (key.getStatus() == CardKeyStatus.SOLD) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "已售出的卡密不可作废");
+        if (key.getStatus() != CardKeyStatus.AVAILABLE) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "仅可用库存可作废");
         }
         key.setStatus(CardKeyStatus.INVALID);
         cardKeyRepository.save(key);
@@ -199,7 +206,8 @@ public class AdminCardKeyServiceImpl implements AdminCardKeyService {
         return keys.stream().map(k -> {
             Map<String, Object> map = new LinkedHashMap<>();
             map.put("card_key_id", k.getId());
-            map.put("content", k.getContent());
+            map.put("content", k.getProviderCode() == null ? k.getContent() : "••••");
+            map.put("provider_code", k.getProviderCode());
             OrderItem item = k.getOrderItemId() != null ? itemMap.get(k.getOrderItemId()) : null;
             map.put("product_title", item != null ? item.getProductTitle() : null);
             map.put("spec_name", item != null ? item.getSpecName() : null);
@@ -215,7 +223,8 @@ public class AdminCardKeyServiceImpl implements AdminCardKeyService {
         var list = keyPage.getContent().stream().map(k -> {
             Map<String, Object> map = new LinkedHashMap<>();
             map.put("id", k.getId());
-            map.put("content", k.getContent());
+            map.put("content", k.getProviderCode() == null ? k.getContent() : "••••");
+            map.put("provider_code", k.getProviderCode());
             map.put("status", k.getStatus().name());
             map.put("order_id", k.getOrderId());
             map.put("created_at", k.getCreatedAt());
@@ -234,8 +243,9 @@ public class AdminCardKeyServiceImpl implements AdminCardKeyService {
             total += cnt;
             switch (status) {
                 case AVAILABLE -> available = cnt;
-                case SOLD -> sold = cnt;
-                case LOCKED -> locked = cnt;
+                case SOLD -> sold += cnt;
+                case LOCKED, PROCESSING, REVIEW -> locked += cnt;
+                case USED -> sold += cnt;
                 case INVALID -> invalid = cnt;
             }
         }

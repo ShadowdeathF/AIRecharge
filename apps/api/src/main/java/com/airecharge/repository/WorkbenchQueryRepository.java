@@ -81,8 +81,8 @@ public class WorkbenchQueryRepository {
     }
 
     private TypedQuery<Object[]> query(String select, Filter filter, String suffix) {
-        StringBuilder hql = new StringBuilder(select).append(" from Order o where o.paidAt >= :start and o.paidAt < :end ")
-                .append("and o.status in (com.airecharge.constant.OrderStatus.PAID, com.airecharge.constant.OrderStatus.DELIVERED)");
+        StringBuilder hql = new StringBuilder(select).append(" from Order o where ").append(OrderRepository.REPORTABLE_SALE)
+                .append(" and o.paidAt >= :start and o.paidAt < :end");
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("start", filter.start());
         parameters.put("end", filter.endExclusive());

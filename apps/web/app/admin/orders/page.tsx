@@ -6,8 +6,7 @@ import { Search, ChevronDown, Eye, Download, ChevronLeft, ChevronRight, X, Check
 import { cn, stripInvisible } from "@/lib/utils"
 import { useLocale } from "@/lib/context"
 import { toast } from "sonner"
-import { adminOrderApi, adminCardKeyApi, withMockFallback } from "@/services/api"
-import { mockAdminOrderList, mockOrderCardKeys } from "@/lib/mock-data"
+import { adminOrderApi, adminCardKeyApi } from "@/services/api"
 import { OrderStatusBadge } from "@/components/shared/order-status-badge"
 import { PaymentIcon, getPaymentLabel } from "@/components/shared/payment-icon"
 import { Modal } from "@/components/ui/modal"
@@ -65,21 +64,14 @@ function OrdersList({ initialKeyword }: { initialKeyword: string }) {
     const requestId = ++latestRequest.current
     setLoading(true)
     try {
-      const data = await withMockFallback(
-        () => adminOrderApi.getList({
+      const data = await adminOrderApi.getList({
           page: currentPage,
           page_size: ITEMS_PER_PAGE,
           status: statusFilter || undefined,
           order_type: orderTypeFilter || undefined,
           payment_method: paymentFilter || undefined,
           keyword: debouncedSearch || undefined,
-        }),
-        () => mockAdminOrderList({
-          status: statusFilter || undefined,
-          page: currentPage,
-          page_size: ITEMS_PER_PAGE,
         })
-      )
       if (requestId === latestRequest.current) { setOrders(data.list); setTotal(data.pagination.total) }
     } catch {
       if (requestId === latestRequest.current) { setOrders([]); setTotal(0) }
@@ -107,10 +99,7 @@ function OrdersList({ initialKeyword }: { initialKeyword: string }) {
     setShowDetail(order)
     if (order.status === "DELIVERED") {
       try {
-        const keys = await withMockFallback(
-          () => adminCardKeyApi.getByOrder(order.id),
-          () => [...mockOrderCardKeys]
-        )
+        const keys = await adminCardKeyApi.getByOrder(order.id)
         setDetailCardKeys(keys)
       } catch {
         setDetailCardKeys([])
@@ -122,10 +111,7 @@ function OrdersList({ initialKeyword }: { initialKeyword: string }) {
 
   const handleMarkPaid = async (orderId: string) => {
     try {
-      await withMockFallback(
-        () => adminOrderApi.markPaid(orderId),
-        () => null
-      )
+      await adminOrderApi.markPaid(orderId)
       toast.success("已标记为已支付")
       setMarkPaidConfirm(null)
       setShowDetail(null)
@@ -176,7 +162,7 @@ function OrdersList({ initialKeyword }: { initialKeyword: string }) {
             <option value="PENDING">待支付</option>
             <option value="PAID">已支付</option>
             <option value="DELIVERED">已发货</option>
-            <option value="EXPIRED">已过期</option>
+            <option value="EXPIRED">已过期</option><option value="REFUNDED">已退款</option>
           </select>
           <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         </div>
@@ -188,7 +174,7 @@ function OrdersList({ initialKeyword }: { initialKeyword: string }) {
             onChange={(e) => { setPaymentFilter(e.target.value); setCurrentPage(1) }}
           >
             <option value="">{t("admin.allPayment")}</option>
-            <option value="alipay">支付宝</option>
+            <option value="wallet">余额支付</option><option value="alipay">支付宝</option>
             <option value="wechat">微信支付</option>
           </select>
           <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -202,7 +188,7 @@ function OrdersList({ initialKeyword }: { initialKeyword: string }) {
           >
             <option value="">{t("admin.allOrderType")}</option>
             <option value="DIRECT">{t("admin.directOrder")}</option>
-            <option value="CART">{t("admin.cartOrder")}</option>
+            <option value="WALLET_RECHARGE">账户充值</option><option value="CART">{t("admin.cartOrder")}</option>
           </select>
           <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         </div>

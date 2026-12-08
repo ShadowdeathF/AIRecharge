@@ -5,6 +5,7 @@ import { Plus, Search, Edit, Trash2, Upload, X, AlertCircle, ChevronDown, EyeOff
 import { toast } from "sonner"
 import Link from "next/link"
 import { cn, getCurrencySymbol } from "@/lib/utils"
+import { DeliveryFields, type DeliverySettings } from "@/components/admin/fulfillment-fields"
 import { Modal } from "@/components/ui/modal"
 import { useLocale } from "@/lib/context"
 import { adminProductApi, adminCategoryApi, adminCardKeyApi, currencyApi, withMockFallback } from "@/services/api"
@@ -66,9 +67,9 @@ export default function AdminProductsPage() {
     is_enabled: true,
     initial_sales: "",
     sort_order: "",
-    delivery_type: "AUTO",
+    fulfillment_mode:"CDK_DELIVERY", provider_code:"", upstream_product:"", upstream_plan:"", delivery_type:"AUTO",
   })
-  const [formSpecs, setFormSpecs] = useState<{ id?: string; name: string; price: string; card_key_count?: number }[]>([])
+  const [formSpecs, setFormSpecs] = useState<({ id?: string; name: string; price: string; card_key_count?: number } & DeliverySettings)[]>([])
   const [specDeleteConfirm, setSpecDeleteConfirm] = useState<{ idx: number; name: string; count: number } | null>(null)
 
   // Import modal state
@@ -157,13 +158,13 @@ export default function AdminProductsPage() {
       is_enabled: product.is_enabled !== false,
       initial_sales: String(product.initial_sales ?? ""),
       sort_order: String(product.sort_order ?? ""),
-      delivery_type: product.delivery_type || "AUTO",
+      delivery_type:product.delivery_type || "AUTO", fulfillment_mode:product.fulfillment_mode || "CDK_DELIVERY", provider_code:product.provider_code || "", upstream_product:product.upstream_product || "", upstream_plan:product.upstream_plan || "",
     })
     const specs = product.specs.map(s => ({
       id: s.id,
       name: s.name,
       price: String(s.price),
-      card_key_count: s.card_key_count,
+      card_key_count:s.card_key_count, fulfillment_mode:s.fulfillment_mode, provider_code:s.provider_code, upstream_product:s.upstream_product, upstream_plan:s.upstream_plan,
     }))
     setFormSpecs(specs)
     setSpecsEnabled(product.spec_enabled === true)
@@ -260,21 +261,15 @@ export default function AdminProductsPage() {
         is_enabled: formData.is_enabled,
         initial_sales: parseInt(formData.initial_sales) || 0,
         sort_order: parseInt(formData.sort_order) || undefined,
-        delivery_type: formData.delivery_type,
+        delivery_type:formData.fulfillment_mode==="MANUAL_DELIVERY"?"MANUAL":"AUTO", fulfillment_mode:formData.fulfillment_mode, provider_code:formData.provider_code, upstream_product:formData.upstream_product, upstream_plan:formData.upstream_plan,
       }
 
       let productId: string
       if (editingProduct) {
-        await withMockFallback(
-          () => adminProductApi.update(editingProduct.id, payload),
-          () => null
-        )
+        await adminProductApi.update(editingProduct.id, payload)
         productId = editingProduct.id
       } else {
-        const created = await withMockFallback(
-          () => adminProductApi.create(payload),
-          () => ({ id: "mock-id" } as ProductDetail)
-        )
+        const created = await adminProductApi.create(payload)
         productId = created.id
       }
 
@@ -297,13 +292,11 @@ export default function AdminProductsPage() {
         }
         // Update existing + add new specs
         for (const spec of formSpecs) {
+          const data = { name:spec.name, price:Number(spec.price), fulfillment_mode:spec.fulfillment_mode || "", provider_code:spec.provider_code || "", upstream_product:spec.upstream_product || "", upstream_plan:spec.upstream_plan || "" }
           if (spec.id && existingIds.has(spec.id)) {
-            const old = existingSpecs.find(s => s.id === spec.id)
-            if (old && (old.name !== spec.name || String(old.price) !== spec.price)) {
-              try { await adminProductApi.updateSpec(productId, spec.id, { name: spec.name, price: parseFloat(spec.price) }) } catch { /* ignore */ }
-            }
+            await adminProductApi.updateSpec(productId,spec.id,data)
           } else {
-            try { await adminProductApi.addSpec(productId, { name: spec.name, price: parseFloat(spec.price) }) } catch { /* ignore */ }
+            await adminProductApi.addSpec(productId,data)
           }
         }
       }
@@ -321,7 +314,7 @@ export default function AdminProductsPage() {
   const handleCloseModal = () => {
     setShowModal(false)
     setEditingProduct(null)
-    setFormData({ title: "", description: "", detail_md: "", category_id: "", base_price: "", currency: "CNY", cover_url: "", low_stock_threshold: "10", wholesale_enabled: false, is_enabled: true, initial_sales: "", sort_order: "", delivery_type: "AUTO" })
+    setFormData({ title: "", description: "", detail_md: "", category_id: "", base_price: "", currency: "CNY", cover_url: "", low_stock_threshold: "10", wholesale_enabled: false, is_enabled: true, initial_sales: "", sort_order: "", fulfillment_mode:"CDK_DELIVERY", provider_code:"", upstream_product:"", upstream_plan:"", delivery_type:"AUTO" })
     setFormSpecs([])
     setSpecsEnabled(false)
     setSpecDeleteConfirm(null)
@@ -627,36 +620,7 @@ export default function AdminProductsPage() {
                   <p className="text-xs text-muted-foreground">前台显示销量 = 真实销量 + 初始销量</p>
                 </div>
               </div>
-              {/* 发货方式 */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-sm font-medium text-foreground">发货方式</label>
-                <div className="flex gap-3">
-                  <button
-                    type="button"
-                    className={cn(
-                      "flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
-                      formData.delivery_type === "AUTO"
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-input text-foreground hover:border-primary/30"
-                    )}
-                    onClick={() => setFormData({ ...formData, delivery_type: "AUTO" })}
-                  >
-                    自动发货
-                  </button>
-                  <button
-                    type="button"
-                    className={cn(
-                      "flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
-                      formData.delivery_type === "MANUAL"
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-input text-foreground hover:border-primary/30"
-                    )}
-                    onClick={() => setFormData({ ...formData, delivery_type: "MANUAL" })}
-                  >
-                    手动发货
-                  </button>
-                </div>
-              </div>
+              <DeliveryFields value={formData} change={next=>setFormData(prev=>({...prev,...next}))}/>
               {/* 商品规格 */}
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between">
@@ -674,7 +638,8 @@ export default function AdminProductsPage() {
                 {specsEnabled && (
                   <div className="rounded-lg border border-border bg-muted/20 p-3 flex flex-col gap-2">
                     {formSpecs.map((spec, idx) => (
-                      <div key={spec.id || idx} className="flex items-center gap-2">
+                      <div key={spec.id || idx} className="flex flex-wrap items-center gap-2">
+                        <DeliveryFields inherit value={spec} change={next=>setFormSpecs(prev=>prev.map((s,i)=>i===idx?{...s,...next}:s))}/>
                         <input
                           type="text"
                           className="h-9 flex-1 rounded-lg border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"

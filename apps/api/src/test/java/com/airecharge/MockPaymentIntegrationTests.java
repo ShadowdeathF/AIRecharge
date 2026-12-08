@@ -41,6 +41,7 @@ class MockPaymentIntegrationTests {
     @Autowired EntityManager em;
     @Autowired OrderRepository orders;
     @Autowired JwtUtils jwt;
+    @Autowired com.airecharge.repository.UserRepository users;
     @Autowired ApplicationEvents events;
 
     private Product product;
@@ -76,7 +77,7 @@ class MockPaymentIntegrationTests {
         String session = created.getHeader("X-Session-Token");
         UUID id = UUID.fromString(json.readTree(created.getContentAsString()).at("/data/order/id").asText());
         assertEquals(session, orders.findById(id).orElseThrow().getSessionToken());
-        mvc.perform(get("/orders/" + id + "/status"))
+        mvc.perform(get("/orders/" + id + "/status").header("X-Session-Token", session))
                 .andExpect(jsonPath("$.data.mock_payment").value(true));
 
         pay(id, session);
@@ -86,7 +87,7 @@ class MockPaymentIntegrationTests {
         assertEquals(1, events.stream(FinanceOrderEvent.class).filter(e -> e.orderId().equals(id)).count());
 
         String delivery = json.writeValueAsString(Map.of("order_ids", new String[]{id.toString()}));
-        mvc.perform(post("/orders/deliver").contentType(MediaType.APPLICATION_JSON).content(delivery))
+        mvc.perform(post("/orders/deliver").header("X-Session-Token", session).contentType(MediaType.APPLICATION_JSON).content(delivery))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].status").value("DELIVERED"));
         mvc.perform(post("/orders/" + id + "/mock-pay").header("X-Session-Token", session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("DELIVERED"));
@@ -107,13 +108,13 @@ class MockPaymentIntegrationTests {
     @Test
     void accountOrderRequiresItsOwnAccountEvenWhenGuestTokenMatches() throws Exception {
         Order order = pendingOrder();
-        UUID owner = UUID.randomUUID();
+        UUID owner = TestCustomer.save(users).getId();
         order.setUserId(owner);
         mvc.perform(post("/orders/" + order.getId() + "/mock-pay")
                         .header("X-Session-Token", order.getSessionToken()))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/orders/" + order.getId() + "/mock-pay")
-                        .header("Authorization", "Bearer " + jwt.generateToken(UUID.randomUUID(), "other", "USER")))
+                        .header("Authorization", "Bearer " + jwt.generateToken(TestCustomer.save(users).getId(), "other", "USER")))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/orders/" + order.getId() + "/mock-pay")
                         .header("Authorization", "Bearer " + jwt.generateToken(owner, "owner", "USER")))

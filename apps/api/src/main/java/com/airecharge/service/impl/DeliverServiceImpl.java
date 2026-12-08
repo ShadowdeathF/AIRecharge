@@ -7,13 +7,10 @@ import com.airecharge.entity.*;
 import com.airecharge.exception.BusinessException;
 import com.airecharge.repository.*;
 import com.airecharge.service.DeliverService;
-import com.airecharge.service.EmailService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -27,7 +24,9 @@ public class DeliverServiceImpl implements DeliverService {
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final CardKeyRepository cardKeyRepository;
-    private final EmailService emailService;
+    private final com.airecharge.recharge.NotificationService notices;
+    private final com.airecharge.recharge.RechargeWorkflow recharge;
+    private final com.airecharge.recharge.RechargeTasks tasks;
     private final org.springframework.context.ApplicationEventPublisher financeEvents;
 
     @Override
@@ -53,24 +52,18 @@ public class DeliverServiceImpl implements DeliverService {
 
         List<Order> orders = orderRepository.findByIdIn(new ArrayList<>(orderIds));
 
-        // 主动过期检查：PENDING 且已超时的订单标记为 EXPIRED（与 getOrderStatus 逻辑一致）
-        LocalDateTime now = LocalDateTime.now();
-        for (Order o : orders) {
-            if (o.getStatus() == OrderStatus.PENDING && o.getExpiresAt().isBefore(now)) {
-                o.setStatus(OrderStatus.EXPIRED);
-                orderRepository.save(o);
-            }
-        }
 
         // Sort by createdAt desc
         orders.sort((a, b) -> b.getCreatedAt().compareTo(a.getCreatedAt()));
 
+        Set<UUID> taskOrders = tasks.ordersWithTasks(orderIds);
         return orders.stream().map(o -> {
             Map<String, Object> map = new LinkedHashMap<>();
             map.put("id", o.getId());
             map.put("total_amount", o.getTotalAmount());
             map.put("actual_amount", o.getActualAmount());
             map.put("status", o.getStatus().name());
+            map.put("has_recharge_tasks", taskOrders.contains(o.getId()));
             map.put("order_type", o.getOrderType().name());
             map.put("payment_method", o.getPaymentMethod());
             map.put("created_at", o.getCreatedAt());
@@ -103,6 +96,7 @@ public class DeliverServiceImpl implements DeliverService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("order_id", orderId);
 
+        if ("WALLET_RECHARGE".equals(order.getOrderType().name())) throw com.airecharge.recharge.FulfillmentCatalog.bad("充值订单没有商品交付");
         switch (order.getStatus()) {
             case DELIVERED -> {
                 result.put("status", "DELIVERED");
@@ -122,11 +116,17 @@ public class DeliverServiceImpl implements DeliverService {
                         return result;
                     }
                 }
+                order.setFulfillmentCheckAt(LocalDateTime.now().plusSeconds(30));
+                if (items.isEmpty() || !recharge.prepare(order,items)) {
+                    result.put("status", "PAID");
+                    result.put("groups", List.of());
+                    return result;
+                }
                 try {
                     Map<OrderItem, List<CardKey>> planned = new LinkedHashMap<>();
                     Set<UUID> selectedKeys = new HashSet<>();
                     Map<String, Integer> selectedPerSku = new HashMap<>();
-                    List<OrderItem> allocationItems = items.stream().sorted(Comparator.comparing(
+                    List<OrderItem> allocationItems = items.stream().filter(OrderItem::usesCdkDelivery).sorted(Comparator.comparing(
                             (OrderItem item) -> item.getProductId().toString() + ":" + String.valueOf(item.getSpecId()))
                             .thenComparing(item -> item.getId().toString())).toList();
                     for (OrderItem item : allocationItems) {
@@ -160,13 +160,7 @@ public class DeliverServiceImpl implements DeliverService {
                     financeEvents.publishEvent(new com.airecharge.finance.FinanceOrderEvent(orderId));
 
 
-                    // Send delivery email after transaction commits (async, non-blocking)
-                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            emailService.sendDeliveryEmail(orderId);
-                        }
-                    });
+                    if (!planned.isEmpty()) notices.delivery(orderId,order.getEmail());
 
                     result.put("status", "DELIVERED");
                     result.put("groups", buildCardKeyGroups(orderId));
@@ -185,6 +179,8 @@ public class DeliverServiceImpl implements DeliverService {
                 result.put("groups", List.of());
             }
         }
+        result.putIfAbsent("status",order.getStatus().name());
+        result.putIfAbsent("groups",List.of());
         return result;
     }
 
@@ -192,11 +188,11 @@ public class DeliverServiceImpl implements DeliverService {
     public String exportCardKeys(UUID orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "订单不存在"));
-        if (order.getStatus() != OrderStatus.DELIVERED) {
+        if ("WALLET_RECHARGE".equals(order.getOrderType().name()) || order.getStatus() != OrderStatus.DELIVERED) {
             throw new BusinessException(ErrorCode.ORDER_NOT_PAID, "订单未发货");
         }
 
-        List<CardKey> keys = cardKeyRepository.findByOrderId(orderId);
+        List<CardKey> keys = cardKeyRepository.deliveredCustomerKeys(orderId);
         List<OrderItem> items = orderItemRepository.findByOrderId(orderId);
         Map<UUID, OrderItem> itemMap = items.stream().collect(Collectors.toMap(OrderItem::getId, i -> i));
 
@@ -224,7 +220,7 @@ public class DeliverServiceImpl implements DeliverService {
     }
 
     private List<Map<String, Object>> buildCardKeyGroups(UUID orderId) {
-        List<CardKey> keys = cardKeyRepository.findByOrderId(orderId);
+        List<CardKey> keys = cardKeyRepository.deliveredCustomerKeys(orderId);
         List<OrderItem> items = orderItemRepository.findByOrderId(orderId);
         Map<UUID, OrderItem> itemMap = items.stream().collect(Collectors.toMap(OrderItem::getId, i -> i));
 

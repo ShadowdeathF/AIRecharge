@@ -1,7 +1,6 @@
 package com.airecharge.service.impl;
 
 import com.airecharge.constant.CardKeyStatus;
-import com.airecharge.constant.OrderStatus;
 import com.airecharge.entity.Order;
 import com.airecharge.entity.Product;
 import com.airecharge.entity.VisitStats;
@@ -80,10 +79,7 @@ public class DashboardServiceImpl implements DashboardService {
         LocalDateTime startDt = start.atStartOfDay();
         LocalDateTime endDt = end.plusDays(1).atStartOfDay();
 
-        List<Order> orders = orderRepository.findAll().stream()
-                .filter(o -> (o.getStatus() == OrderStatus.PAID || o.getStatus() == OrderStatus.DELIVERED) && o.getPaidAt() != null)
-                .filter(o -> !o.getPaidAt().isBefore(startDt) && o.getPaidAt().isBefore(endDt))
-                .toList();
+        List<Order> orders = orderRepository.paidProductOrders(startDt, endDt);
 
         Map<String, BigDecimal> salesMap = new TreeMap<>();
         Map<String, Integer> countMap = new TreeMap<>();

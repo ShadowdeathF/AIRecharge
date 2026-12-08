@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation"
 import { Box, Search, ShoppingCart, Sun, Moon, Monitor, Globe, User, LogOut, Settings, ClipboardList } from "lucide-react"
 import { useAuth, useCart, useLocale, useSearch, useSiteConfig, useTheme } from "@/lib/context"
 import { cn } from "@/lib/utils"
+import { useAccountData, type Wallet } from "@/components/store/account-data"
 import { FluidPopover } from "@/components/ui/fluid-popover"
 
 export function StoreHeader({ siteName }: { siteName: string }) {
@@ -16,6 +17,7 @@ export function StoreHeader({ siteName }: { siteName: string }) {
   const { t, locale, setLocale } = useLocale()
   const { theme, resolvedTheme, setTheme } = useTheme()
   const { isLoggedIn, user, logout, authLoaded } = useAuth()
+  const wallet = useAccountData<Wallet>(isLoggedIn ? "/wallet" : null)
   const { itemCount } = useCart()
   const { config } = useSiteConfig()
   const { searchQuery, setSearchQuery } = useSearch()
@@ -68,6 +70,9 @@ export function StoreHeader({ siteName }: { siteName: string }) {
       {!authLoaded ? <span className="h-10 w-14" /> : !isLoggedIn ? <Link href="/login" className="store-login">{t("nav.login")}</Link> : <div className="relative">
         <motion.button ref={userButton} whileTap={{ scale: .91 }} type="button" className="store-icon-button fluid-menu-trigger" aria-label={t("nav.profile")} aria-expanded={menu === "user"} onClick={() => setMenu(menu === "user" ? null : "user")}>{menu !== "user" && <motion.span className="fluid-menu-surface" layoutId="user-surface" style={{ borderRadius: 22 }} />}<User size={20} /></motion.button>
         <FluidPopover open={menu === "user"} anchor={userButton} onClose={() => setMenu(null)} surfaceId="user-surface" label={zh ? "账号菜单" : "Account menu"} className="store-user-menu" width={220}><p className="store-menu-label truncate">{user?.username}</p>
+          <Link href="/my/account"><User size={16}/>{zh ? "我的账户" : "Account"} {wallet.data && "¥"+Number(wallet.data.available_balance).toFixed(2)}</Link>
+          <Link href="/my/recharge"><ClipboardList size={16}/>{zh ? "账户充值" : "Top up"}</Link>
+          <Link href="/my/invoices"><ClipboardList size={16}/>{zh ? "发票管理" : "Invoices"}</Link>
           <Link href="/profile"><User size={16} />{t("nav.profile")}</Link><Link href="/my/orders"><ClipboardList size={16} />{t("nav.myOrders")}</Link>
           {user?.role === "ADMIN" && <Link href="/admin/dashboard"><Settings size={16} />{t("nav.admin")}</Link>}
           <button type="button" onClick={() => { logout(); setMenu(null) }}><LogOut size={16} />{t("nav.logout")}</button>

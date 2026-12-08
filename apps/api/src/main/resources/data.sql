@@ -5,15 +5,15 @@
 -- ============================================================
 
 -- ────────────────────────────────────────
--- 1. 管理员账户 (密码: admin123，请首次登录后立即修改)
---    默认使用 BCrypt 哈希。若 application.yml 设置了 security.password-plain: true，
---    则需将下方 password_hash 改为明文 'admin123'
+-- 1. 首次安装可在本次 psql 会话中设置 airecharge.bootstrap_admin_hash。
+--    使用部署环境独立生成的 BCrypt 哈希；省略时跳过初始管理员创建。
 -- ────────────────────────────────────────
 INSERT INTO users (id, username, email, password_hash, role, points, is_deleted, failed_login_attempts, lock_until, created_at, updated_at)
 SELECT gen_random_uuid(), 'admin', 'admin@airecharge.invalid',
-       '123456#',
+       current_setting('airecharge.bootstrap_admin_hash', true),
        'ADMIN', 0, 0, 0, NULL, NOW(), NOW()
-WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = 'admin');
+WHERE current_setting('airecharge.bootstrap_admin_hash', true) ~ '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
+  AND NOT EXISTS (SELECT 1 FROM users WHERE username = 'admin');
 
 -- ────────────────────────────────────────
 -- 2. 站点配置 (config_group = 'site')

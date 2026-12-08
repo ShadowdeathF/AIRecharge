@@ -3,12 +3,10 @@ package com.airecharge.service;
 import com.airecharge.constant.ErrorCode;
 import com.airecharge.constant.OrderStatus;
 import com.airecharge.exception.BusinessException;
-import com.airecharge.finance.FinanceOrderEvent;
 import com.airecharge.repository.OrderRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,7 +22,7 @@ public class MockPaymentService {
     public static final String CHANNEL_CODE = "mock";
 
     private final OrderRepository orders;
-    private final ApplicationEventPublisher events;
+    private final com.airecharge.wallet.PaidOrderService paidOrders;
 
     @Value("${payment.mock-enabled:false}")
     private boolean enabled;
@@ -57,10 +55,7 @@ public class MockPaymentService {
             if (order.getExpiresAt() == null || !order.getExpiresAt().isAfter(LocalDateTime.now())) {
                 throw new BusinessException(ErrorCode.ORDER_EXPIRED, "订单已过期，请重新下单");
             }
-            order.setStatus(OrderStatus.PAID);
-            order.setPaidAt(LocalDateTime.now());
-            orders.save(order);
-            events.publishEvent(new FinanceOrderEvent(orderId));
+            paidOrders.confirmLocked(order);
             log.info("Mock payment completed for order {}", orderId);
         } else if (order.getStatus() != OrderStatus.PAID && order.getStatus() != OrderStatus.DELIVERED) {
             throw new BusinessException(ErrorCode.ORDER_EXPIRED, "订单状态不允许模拟支付");

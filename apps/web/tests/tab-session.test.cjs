@@ -3,7 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 function storage(seed={}){const data=new Map(Object.entries(seed));return{getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,String(value)),removeItem:key=>data.delete(key)}}
 function tab(shared=storage(),own=storage()){
   const calls=[],cache=new Map(),window={localStorage:shared,sessionStorage:own,location:{pathname:'/cart',href:''}};
-  const sandbox=vm.createContext({window,localStorage:shared,sessionStorage:own,URLSearchParams,process:{env:{}},console,fetch:async(url,options)=>{calls.push({url,options});return{ok:true,status:200,headers:{get:()=>null},json:async()=>({code:0,data:{}}),blob:async()=>({})}}});
+  const sandbox=vm.createContext({window,localStorage:shared,sessionStorage:own,URLSearchParams,crypto:require('node:crypto').webcrypto,process:{env:{}},console,fetch:async(url,options)=>{calls.push({url,options});return{ok:true,status:200,headers:{get:()=>null},json:async()=>({code:0,data:{}}),blob:async()=>({})}}});
   function load(name){
     if(name==='@/lib/fingerprint')return{getDeviceId:async()=>''};
     const file=path.join(__dirname,'..',name.replace(/^@\//,'')+'.ts');if(cache.has(file))return cache.get(file).exports;
@@ -69,3 +69,13 @@ test('mock payment confirmation uses the current tab account and guest session',
   assert.equal(request.options.headers.Authorization,'Bearer test-mock-account');
   assert.equal(request.options.headers['X-Session-Token'],'test-mock-guest');
 });
+
+test('first anonymous checkout retains the same identity after a lost response',async()=>{
+  const a=tab()
+  let first
+  a.setFetch(async(url,options)=>{first=options.headers['X-Session-Token'];throw Error('response lost')})
+  await assert.rejects(a.api.request('/orders',{method:'POST'}))
+  assert.match(first,/^[\da-f-]{36}$/)
+  a.setFetch(async(url,options)=>{assert.equal(options.headers['X-Session-Token'],first);return {ok:true,headers:{get:()=>null},json:async()=>({code:0,data:{}})}})
+  await a.api.request('/orders',{method:'POST'})
+})

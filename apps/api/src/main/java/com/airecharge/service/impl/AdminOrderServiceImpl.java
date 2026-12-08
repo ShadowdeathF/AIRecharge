@@ -28,7 +28,8 @@ public class AdminOrderServiceImpl implements AdminOrderService {
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final UserRepository userRepository;
-    private final org.springframework.context.ApplicationEventPublisher financeEvents;
+    private final WebhookServiceImpl confirmations;
+    private final com.airecharge.wallet.PaidOrderService paid;
 
     @Override
     public PageResult<?> listOrders(String status, String orderType, String paymentMethod,
@@ -63,15 +64,22 @@ public class AdminOrderServiceImpl implements AdminOrderService {
     @Override
     @Transactional
     public void markPaid(UUID id) {
-        Order order = orderRepository.findById(id)
+        Order order = orderRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "订单不存在"));
+        if ("wallet".equals(order.getPaymentMethod()) || "WALLET_RECHARGE".equals(order.getOrderType().name())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "该订单必须通过账户扣款或支付平台核验");
+        }
+        if ("alipay".equals(order.getPaymentMethod()) || "wechat".equals(order.getPaymentMethod())) {
+            confirmations.refresh(id);
+            if (order.getPaidAt() == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "网关尚未核实到账，请核对平台账单");
+            return;
+        }
+        if ("mock".equals(order.getPaymentMethod())) throw new BusinessException(ErrorCode.BAD_REQUEST,"请使用测试支付入口");
         if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.EXPIRED) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "仅 PENDING 或 EXPIRED 状态订单可标记为已支付");
         }
-        order.setStatus(OrderStatus.PAID);
-        order.setPaidAt(LocalDateTime.now());
-        orderRepository.save(order);
-        financeEvents.publishEvent(new com.airecharge.finance.FinanceOrderEvent(order.getId()));
+        if (order.getStatus() == OrderStatus.EXPIRED) order.setStatus(OrderStatus.PENDING);
+        paid.confirmLocked(order);
     }
 
     private Map<String, Object> toAdminOrder(Order o) {
@@ -80,6 +88,7 @@ public class AdminOrderServiceImpl implements AdminOrderService {
         map.put("total_amount", o.getTotalAmount());
         map.put("actual_amount", o.getActualAmount());
         map.put("status", o.getStatus().name());
+        map.put("payment_state",o.paymentState());
         map.put("order_type", o.getOrderType().name());
         map.put("payment_method", o.getPaymentMethod());
         map.put("created_at", o.getCreatedAt());

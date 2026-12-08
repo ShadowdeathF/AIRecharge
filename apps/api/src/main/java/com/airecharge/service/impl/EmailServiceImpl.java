@@ -15,7 +15,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -30,6 +29,7 @@ import java.util.stream.Collectors;
 public class EmailServiceImpl implements EmailService {
 
     private final JavaMailSender mailSender;
+    private final com.airecharge.service.GuestReceiptService receipts;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final CardKeyRepository cardKeyRepository;
@@ -46,7 +46,6 @@ public class EmailServiceImpl implements EmailService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    @Async
     @Override
     public void sendDeliveryEmail(UUID orderId) {
         if (!mailEnabled) {
@@ -61,7 +60,7 @@ public class EmailServiceImpl implements EmailService {
             }
 
             List<OrderItem> items = orderItemRepository.findByOrderId(orderId);
-            List<CardKey> keys = cardKeyRepository.findByOrderId(orderId);
+            List<CardKey> keys = cardKeyRepository.deliveredCustomerKeys(orderId);
             Map<UUID, OrderItem> itemMap = items.stream()
                     .collect(Collectors.toMap(OrderItem::getId, i -> i));
             Map<UUID, List<CardKey>> grouped = keys.stream()
@@ -82,12 +81,20 @@ public class EmailServiceImpl implements EmailService {
             helper.setText(html, true);
 
             mailSender.send(message);
-            log.info("Delivery email sent for order {} to {}", orderId, order.getEmail());
+            log.info("Delivery email sent for order {}", orderId);
         } catch (MessagingException e) {
-            log.error("Failed to send delivery email for order {}: {}", orderId, e.getMessage(), e);
-        } catch (Exception e) {
-            log.error("Unexpected error sending delivery email for order {}: {}", orderId, e.getMessage(), e);
+            throw new IllegalStateException("交付邮件构建失败", e);
         }
+    }
+
+    @Override
+    public void sendReceiptEmail(UUID orderId) {
+        var order=orderRepository.findById(orderId).orElseThrow();
+        if(order.getUserId()!=null || order.getEmail()==null || order.getEmail().isBlank()) return;
+        org.springframework.mail.SimpleMailMessage message=new org.springframework.mail.SimpleMailMessage();
+        message.setFrom(fromAddress); message.setTo(order.getEmail()); message.setSubject("游客订单收据");
+        message.setText("使用以下专属链接查看订单。请妥善保管此邮件。\n"+receipts.link(orderId));
+        mailSender.send(message);
     }
 
     private String buildHtml(Order order, Map<UUID, OrderItem> itemMap,
@@ -95,7 +102,6 @@ public class EmailServiceImpl implements EmailService {
         UUID orderId = order.getId();
         BigDecimal amount = order.getActualAmount() != null ? order.getActualAmount() : order.getTotalAmount();
         LocalDateTime createdAt = order.getCreatedAt();
-
 
         StringBuilder sb = new StringBuilder();
         sb.append("<!DOCTYPE html>");
@@ -167,7 +173,7 @@ public class EmailServiceImpl implements EmailService {
         sb.append("</div></td></tr>");
 
         if (siteUrl != null && !siteUrl.isBlank()) {
-            String orderUrl = siteUrl.replaceFirst("/+$", "") + "/order/query?orderId=" + orderId;
+            String orderUrl = receipts.link(orderId);
             sb.append("<tr><td style=\"padding:0 40px 32px;text-align:center;\">");
             sb.append("<a href=\"").append(escapeHtml(orderUrl)).append("\" style=\"display:inline-block;background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);color:#ffffff;text-decoration:none;padding:12px 32px;border-radius:6px;font-size:14px;font-weight:600;\">查看订单详情</a>");
             sb.append("</td></tr>");

@@ -5,10 +5,13 @@ import { useRouter } from "next/navigation"
 import { Zap, Minus, Plus, ShoppingCart, Package, TrendingUp } from "lucide-react"
 import { toast } from "sonner"
 import { useLocale, useAuth, useCart } from "@/lib/context"
-import { orderApi, withMockFallback, getApiErrorMessage, setTurnstileHeaders } from "@/services/api"
-import { mockCreateOrder } from "@/lib/mock-data"
+import { orderApi, getApiErrorMessage, setTurnstileHeaders } from "@/services/api"
 import { Turnstile, useTurnstile } from "@/components/shared/turnstile"
 import { cn, validateEmail, generateIdempotencyKey, getCurrencySymbol, detectPaymentDevice, isMobileDevice } from "@/lib/utils"
+import { PurchaseInvoice } from "@/components/store/purchase-invoice"
+import { WalletCheckout } from "@/components/store/wallet-checkout"
+import { CheckoutRecovery } from "@/components/store/checkout-recovery"
+import { checkoutAttempt } from "@/lib/checkout-attempt"
 import { PaymentSelector } from "@/components/shared/payment-selector"
 import { useCustomerProduct } from "@/hooks/use-customer-pricing"
 import { customerUnitPrice } from "@/lib/customer-pricing"
@@ -40,6 +43,7 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
   const [selectedPayment, setSelectedPayment] = useState(
     enabledChannels.length > 0 ? enabledChannels[0].channel_code : ""
   )
+  const [invoiceRequested,setInvoiceRequested] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const { turnstileToken, setTurnstileToken, handleTurnstileReset } = useTurnstile()
 
@@ -47,7 +51,8 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
   const totalPrice = currentPrice * quantity
   const currentStock = selectedSpec?.stock_available ?? product.stock_available ?? 0
   const isOutOfStock = currentStock === 0
-  const deliveryType = product.delivery_type === "MANUAL" ? "manual" : "auto"
+  const mode = selectedSpec?.fulfillment_mode || product.fulfillment_mode || "CDK_DELIVERY"
+  const deliveryType = mode === "MANUAL_DELIVERY" ? "manual" : "auto"
 
   const handleEmailChange = (value: string) => {
     setEmail(value)
@@ -85,36 +90,23 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
     try {
       setTurnstileHeaders(turnstileToken)
       const device = detectPaymentDevice()
-      const result = await withMockFallback(
-        () => orderApi.create({
+      const purchase = {
           product_id: product.id,
           spec_id: selectedSpec?.id ?? null,
           quantity,
           email,
           payment_method: selectedPayment,
-          idempotency_key: generateIdempotencyKey(),
+          invoice_requested: selectedPayment!=="wallet" && invoiceRequested,
           expected_total: totalPrice.toFixed(2),
           device,
-        }),
-        () => mockCreateOrder(email, selectedPayment)
-      )
-      toast.success(t("checkout.processingOrder"))
-      const payUrlH5 = result.payment.pay_url || ""
-      const qr = result.payment.qrcode_url || result.payment.payment_url || ""
-      let payUrl = `/pay/${result.payment.order_id}?method=${selectedPayment}`
-      if (qr) payUrl += `&qr=${encodeURIComponent(qr)}`
-      if (payUrlH5) payUrl += `&payurl=${encodeURIComponent(payUrlH5)}`
-      // 移动端非微信：直接跳转网关支付页，避免中间经过 pay 页面的延迟
-      // 导致支付宝 H5 session token 过期（"会话超时"）
-      // 微信支付的 jspay 走 JSAPI（需微信浏览器），普通浏览器不能跳转，只能到 pay 页展示二维码
-      const isWechat = ["wechat", "wxpay"].includes(selectedPayment.toLowerCase())
-      if (isMobileDevice() && payUrlH5 && !isWechat) {
-        sessionStorage.setItem(`pay_redirected_${result.payment.order_id}`, "1")
-        window.location.href = payUrlH5
-        return
       }
-      router.push(payUrl)
+      const attempt = await checkoutAttempt("create", purchase, selectedPayment)
+      const result = await orderApi.create({...purchase, idempotency_key:attempt.key})
+      attempt.complete()
+      toast.success(t("checkout.processingOrder"))
+      router.push(`/pay/${result.payment.order_id}?method=${encodeURIComponent(selectedPayment)}`)
     } catch (err: unknown) {
+      window.dispatchEvent(new Event("checkout-receipt-change"))
       toast.error(getApiErrorMessage(err, t))
       customerPrices.refresh()
       handleTurnstileReset()
@@ -144,6 +136,7 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
 
   return (
     <div className="lg:sticky lg:top-4 flex flex-col gap-4">
+      <CheckoutRecovery/>
       {/* Title */}
       <div>
         <h1 className="text-xl font-bold text-foreground">
@@ -188,7 +181,7 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
                 ? "text-emerald-700 dark:text-emerald-300"
                 : "text-amber-600 dark:text-amber-300"
             )}>
-              {deliveryType === "auto" ? t("product.deliveryAuto") : t("product.deliveryManual")}
+              {mode === "AUTO_RECHARGE" ? "账户自动充值" : mode === "MANUAL_DELIVERY" ? "人工交付" : "CDK 邮件交付"}
             </span>
           </div>
         </div>
@@ -314,6 +307,8 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
             selected={selectedPayment}
             onSelect={setSelectedPayment}
           />
+          <WalletCheckout amount={totalPrice.toFixed(2)} method={selectedPayment} select={setSelectedPayment}/>
+          <PurchaseInvoice method={selectedPayment} value={invoiceRequested} change={setInvoiceRequested}/>
         </div>
 
         {/* Total */}

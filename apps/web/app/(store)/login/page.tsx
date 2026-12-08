@@ -6,8 +6,7 @@ import { useRouter } from "next/navigation"
 import { Eye, EyeOff, LogIn } from "lucide-react"
 import { toast } from "sonner"
 import { useLocale, useAuth, useCart } from "@/lib/context"
-import { setToken, authApi, withMockFallback, getApiErrorMessage, setTurnstileHeaders } from "@/services/api"
-import { mockLogin } from "@/lib/mock-data"
+import { setToken, authApi, getApiErrorMessage, setTurnstileHeaders } from "@/services/api"
 import { Turnstile, useTurnstile } from "@/components/shared/turnstile"
 
 export default function LoginPage() {
@@ -20,11 +19,13 @@ export default function LoginPage() {
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
+  const [ready,setReady] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const { turnstileToken, setTurnstileToken, handleTurnstileReset } = useTurnstile()
 
   useEffect(() => {
     const savedAccount = localStorage.getItem("remembered_account")
+    setReady(true)
     if (savedAccount) { setAccount(savedAccount); setRememberMe(true) }
   }, [])
 
@@ -36,10 +37,7 @@ export default function LoginPage() {
     setIsLoading(true)
     try {
       setTurnstileHeaders(turnstileToken)
-      const result = await withMockFallback(
-        () => authApi.login({ account: account.trim(), password }),
-        () => mockLogin()
-      )
+      const result = await authApi.login({ account: account.trim(), password })
 
       setToken(result.token)
       setUser(result.user)
@@ -55,7 +53,8 @@ export default function LoginPage() {
       await refreshCart()
 
       toast.success(t("auth.loginSuccess"))
-      router.push(redirectTo || "/")
+      const destination = new URL(redirectTo || "/", window.location.origin)
+      router.push(destination.origin === window.location.origin ? destination.pathname+destination.search : "/")
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err, t))
       handleTurnstileReset()
@@ -83,6 +82,7 @@ export default function LoginPage() {
               </label>
               <input
                 id="account"
+                  disabled={!ready}
                 type="text"
                 value={account}
                 onChange={(e) => setAccount(e.target.value)}
@@ -103,6 +103,7 @@ export default function LoginPage() {
               <div className="relative">
                 <input
                   id="password"
+                  disabled={!ready}
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -146,7 +147,7 @@ export default function LoginPage() {
             {/* Submit */}
             <button
               type="submit"
-              disabled={isLoading}
+              disabled={!ready || !account.trim() || !password.trim() || isLoading}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
             >
               {isLoading ? (

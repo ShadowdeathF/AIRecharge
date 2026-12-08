@@ -1,4 +1,6 @@
 "use client"
+import Link from "next/link"
+import { useAccountData, type Wallet } from "@/components/store/account-data"
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { AnimatePresence, LayoutGroup, motion } from "motion/react"
 import { Search, SlidersHorizontal, ShoppingCart, CreditCard, Mail, ChevronRight, X } from "lucide-react"
@@ -18,6 +20,7 @@ const getMobile = () => window.matchMedia(mobileQuery).matches
 const getServerMobile = () => false
 
 export function HomeContent({ products: initialProducts, categories, siteSlogan, siteDescription }: HomeContentProps) {
+  const wallet = useAccountData<Wallet>("/wallet", 30000)
   const selectionId = useId()
   const customerPrices = useCustomerCatalog(initialProducts)
   const products = customerPrices.value
@@ -73,6 +76,10 @@ export function HomeContent({ products: initialProducts, categories, siteSlogan,
     {config?.hero_enabled !== false && <section className="store-hero" data-testid="store-hero">
       {config?.hero_link_url ? <a href={config.hero_link_url} className="block h-full" aria-label={zh ? "查看横幅推荐" : "Explore featured content"}>{heroContent}</a> : heroContent}
     </section>}
+    {wallet.data && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
+      <Link href="/my/account">{zh ? "可用余额" : "Available balance"}　<strong>¥{Number(wallet.data.available_balance).toFixed(2)}</strong></Link>
+      <Link className="text-primary underline" href="/my/recharge">{zh ? "账户充值" : "Top up"}</Link>
+    </div>}
     <section ref={catalog} id="catalog" className="store-catalog" aria-label={zh ? "商品目录" : "Product catalog"}>
       {customerPrices.error && <p role="alert" className="text-sm text-destructive mb-3">{customerPrices.error}</p>}
       <div className="store-catalog-toolbar">

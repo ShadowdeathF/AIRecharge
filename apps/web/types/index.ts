@@ -67,6 +67,10 @@ export interface Category {
 }
 
 export interface ProductSpec {
+  fulfillment_mode?: string
+  provider_code?: string
+  upstream_product?: string
+  upstream_plan?: string
   id: string
   name: string
   price: number
@@ -86,6 +90,10 @@ export interface WholesaleRule {
 
 /** Product list item (returned by GET /products) */
 export interface ProductCard {
+  fulfillment_mode?: string
+  provider_code?: string
+  upstream_product?: string
+  upstream_plan?: string
   id: string
   title: string
   description?: string
@@ -144,11 +152,12 @@ export interface Cart {
 // Order
 // ============================================================
 
-export type OrderStatus = 'PENDING' | 'PAID' | 'DELIVERED' | 'EXPIRED'
+export type OrderStatus = 'PENDING' | 'PAID' | 'DELIVERED' | 'EXPIRED' | 'REFUNDED'
 
-export type OrderType = 'DIRECT' | 'CART'
+export type OrderType = 'DIRECT' | 'CART' | 'WALLET_RECHARGE'
 
 export interface OrderBrief {
+  has_recharge_tasks?: boolean
   id: string
   total_amount: number
   actual_amount: number
@@ -239,6 +248,7 @@ export interface PaymentChannelConfig {
 }
 
 export interface PaymentChannelItem {
+  fee_rate?: number
   id: string
   channel_code: string
   channel_name: string

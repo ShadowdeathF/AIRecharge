@@ -31,7 +31,7 @@ class RemovedFeaturesTests {
         var repository = mock(PaymentChannelRepository.class);
         var channel = channel("usdt_trc20", "usdt");
         when(repository.findByChannelCodeAndIsDeleted("usdt_trc20", 0)).thenReturn(Optional.of(channel));
-        var service = new PaymentServiceImpl(repository, null, null, null, new ObjectMapper(), mock(MockPaymentService.class));
+        var service = new PaymentServiceImpl(repository, null, null, null, new ObjectMapper(), mock(MockPaymentService.class), null);
         assertThrows(BusinessException.class, () -> service.createPayment(UUID.randomUUID(), "usdt_trc20", BigDecimal.ONE, "pc"));
     }
 
@@ -61,7 +61,8 @@ class RemovedFeaturesTests {
         var mvc = MockMvcBuilders.standaloneSetup(
                 new UserController(mock(UserService.class)),
                 new PaymentWebhookController(mock(WebhookService.class)),
-                new OrderController(mock(OrderService.class), mock(DeliverService.class), mock(PaymentService.class)))
+                new OrderController(mock(com.airecharge.service.OrderAccess.class), mock(com.airecharge.service.impl.WebhookServiceImpl.class),
+                        mock(OrderService.class), mock(DeliverService.class), mock(PaymentService.class)))
                 .build();
         mvc.perform(get("/user/points")).andExpect(status().isNotFound());
         mvc.perform(post("/payments/webhook/usdt")).andExpect(status().isNotFound());

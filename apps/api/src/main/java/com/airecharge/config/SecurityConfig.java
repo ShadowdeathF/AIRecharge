@@ -8,8 +8,6 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.crypto.password.NoOpPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
@@ -26,10 +24,9 @@ public class SecurityConfig {
     @Value("${security.password-plain:false}")
     private boolean passwordPlain;
 
-    @SuppressWarnings("deprecation")
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return passwordPlain ? NoOpPasswordEncoder.getInstance() : new BCryptPasswordEncoder();
+        return new AccountPasswordEncoder(passwordPlain);
     }
 
     @Bean
@@ -54,8 +51,8 @@ public class SecurityConfig {
                         .requestMatchers("/orders/query", "/orders/deliver").permitAll()
                         .requestMatchers(HttpMethod.GET, "/orders/*/status", "/orders/*/export").permitAll()
                         .requestMatchers(HttpMethod.POST, "/orders").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/orders/from-cart").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/orders/*/refresh").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/orders/from-cart", "/orders/checkout-receipt").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/orders/*/receipt-email", "/orders/*/refresh").permitAll()
                         .requestMatchers(HttpMethod.POST, "/orders/*/repay").permitAll()
                         .requestMatchers(HttpMethod.POST, "/orders/*/mock-pay").permitAll()
                         .requestMatchers("/payments/webhook/**").permitAll()

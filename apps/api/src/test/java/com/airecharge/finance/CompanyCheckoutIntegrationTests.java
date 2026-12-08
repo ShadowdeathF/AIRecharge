@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest @Transactional
+@SpringBootTest(properties="spring.datasource.url=jdbc:h2:mem:company_checkout;DB_CLOSE_DELAY=-1;MODE=PostgreSQL")
 class CompanyCheckoutIntegrationTests {
     @Autowired CompanyPricingService pricing;
     @Autowired ProductService products;
@@ -28,7 +28,11 @@ class CompanyCheckoutIntegrationTests {
     @Autowired EntityManager em;
     @MockBean com.airecharge.service.impl.PaymentServiceImpl payments;
     private Product product;private User user;private UUID companyId;
+    @Autowired org.springframework.transaction.support.TransactionTemplate fixtureTransaction;
     @BeforeEach void fixtures(){
+        fixtureTransaction.executeWithoutResult(tx -> seedCheckout());
+    }
+    private void seedCheckout() {
         product=new Product();product.setTitle("Checkout");product.setCategoryId(UUID.randomUUID());product.setBasePrice(new BigDecimal("135.00"));em.persist(product);
         user=new User();user.setUsername("buyer-"+UUID.randomUUID());user.setEmail(UUID.randomUUID()+"@example.test");user.setPasswordHash("TEST");em.persist(user);
         var company=pricing.saveCompany(null,new CompanyPricingService.CompanyInput("Checkout-"+UUID.randomUUID(),true,""),user.getId());companyId=company.getId();

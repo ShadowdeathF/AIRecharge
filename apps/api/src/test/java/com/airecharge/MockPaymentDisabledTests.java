@@ -38,7 +38,7 @@ class MockPaymentDisabledTests {
         order.setActualAmount(BigDecimal.ONE);
         order.setExpiresAt(LocalDateTime.now().plusMinutes(15));
         em.persist(order);
-        mvc.perform(get("/orders/" + order.getId() + "/status"))
+        mvc.perform(get("/orders/" + order.getId() + "/status").header("X-Session-Token","disabled-test-session"))
                 .andExpect(jsonPath("$.data.mock_payment").value(false));
         mvc.perform(post("/orders/" + order.getId() + "/mock-pay")
                         .header("X-Session-Token", "disabled-test-session"))

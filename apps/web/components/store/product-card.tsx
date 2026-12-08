@@ -36,7 +36,7 @@ export const ProductCard = forwardRef<HTMLElement, { product: ProductCardType; p
     <div className="store-product-info">
       <Link href={url} className="store-product-title"><h2 title={product.title}>{product.title}</h2></Link>
       <p className="store-product-description">{product.description || ""}</p>
-      <div className="store-product-meta">{product.has_specs && <span>{zh ? "多规格可选" : "Multiple options"}</span>}<span className={cn("store-stock", product.stock_available <= 0 && "store-stock-empty")}>{product.stock_available > 0 ? (zh ? "现货" : "In stock") : (zh ? "暂时缺货" : "Out of stock")}</span>{product.delivery_type === "MANUAL" && <span>{zh ? "人工发货" : "Manual delivery"}</span>}</div>
+      <div className="store-product-meta">{product.has_specs && <span>{zh ? "多规格可选" : "Multiple options"}</span>}<span className={cn("store-stock", product.stock_available <= 0 && "store-stock-empty")}>{product.stock_available > 0 ? (zh ? "现货" : "In stock") : (zh ? "暂时缺货" : "Out of stock")}</span><span>{product.fulfillment_mode === "AUTO_RECHARGE" ? (zh?"自动充值":"Account recharge") : product.fulfillment_mode === "MANUAL_DELIVERY" ? (zh?"人工交付":"Manual delivery") : (zh?"CDK 交付":"Code delivery")}</span></div>
       <div className="store-product-bottom"><p className="store-price"><span>{getCurrencySymbol(product.currency)}</span>{product.base_price.toFixed(2)}{product.has_specs && <small>{t("home.startFrom")}</small>}</p><Link href={url} className="store-product-link store-primary-button" title={zh ? `查看 ${product.title} 详情` : `View ${product.title} details`}><span className="store-product-link-label">{zh ? "查看详情" : "View details"}</span><ArrowRight size={16} /></Link></div>
     </div>
   </motion.article>

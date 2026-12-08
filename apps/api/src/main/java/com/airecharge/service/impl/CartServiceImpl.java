@@ -1,12 +1,10 @@
 package com.airecharge.service.impl;
 
-import com.airecharge.constant.CardKeyStatus;
 import com.airecharge.constant.ErrorCode;
 import com.airecharge.entity.CartItem;
 import com.airecharge.entity.Product;
 import com.airecharge.entity.ProductSpec;
 import com.airecharge.exception.BusinessException;
-import com.airecharge.repository.CardKeyRepository;
 import com.airecharge.repository.CartItemRepository;
 import com.airecharge.repository.ProductRepository;
 import com.airecharge.repository.ProductSpecRepository;
@@ -24,10 +22,10 @@ import java.util.*;
 public class CartServiceImpl implements CartService {
     private final com.airecharge.finance.CompanyPricingService companyPricingService;
 
+    private final com.airecharge.recharge.FulfillmentCatalog fulfillment;
     private final CartItemRepository cartItemRepository;
     private final ProductRepository productRepository;
     private final ProductSpecRepository productSpecRepository;
-    private final CardKeyRepository cardKeyRepository;
     private final SiteConfigRepository siteConfigRepository;
 
     @Override
@@ -103,9 +101,7 @@ public class CartServiceImpl implements CartService {
         }
 
         // Advisory stock check: 购物车已有数量 + 新增数量 ≤ 可用库存
-        long available = specId != null
-                ? cardKeyRepository.countByProductIdAndSpecIdAndStatus(productId, specId, CardKeyStatus.AVAILABLE)
-                : cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(productId, CardKeyStatus.AVAILABLE);
+        long available = fulfillment.available(product,specId);
         if (totalQty > available) {
             throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK,
                     "该商品库存不足，最多可购买 " + available + " 件",
@@ -142,9 +138,8 @@ public class CartServiceImpl implements CartService {
         verifyOwnership(item, userId, sessionToken);
 
         // Advisory stock check
-        long available = item.getSpecId() != null
-                ? cardKeyRepository.countByProductIdAndSpecIdAndStatus(item.getProductId(), item.getSpecId(), CardKeyStatus.AVAILABLE)
-                : cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(item.getProductId(), CardKeyStatus.AVAILABLE);
+        Product product=productRepository.findById(item.getProductId()).orElseThrow(()->com.airecharge.recharge.FulfillmentCatalog.bad("商品不存在"));
+        long available=fulfillment.available(product,item.getSpecId());
         if (quantity > available) {
             throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK,
                     "该商品库存不足，最多可购买 " + available + " 件",
@@ -231,9 +226,8 @@ public class CartServiceImpl implements CartService {
         map.put("quantity", item.getQuantity());
         map.put("subtotal", unitPrice.multiply(BigDecimal.valueOf(item.getQuantity())));
 
-        long stockAvailable = item.getSpecId() != null
-                ? cardKeyRepository.countByProductIdAndSpecIdAndStatus(item.getProductId(), item.getSpecId(), CardKeyStatus.AVAILABLE)
-                : cardKeyRepository.countByProductIdAndSpecIdIsNullAndStatus(item.getProductId(), CardKeyStatus.AVAILABLE);
+        long stockAvailable = product == null ? 0 : fulfillment.available(product,item.getSpecId());
+        if (product != null) map.put("fulfillment_mode",fulfillment.resolve(product,item.getSpecId()).mode());
         map.put("stock_available", stockAvailable);
 
         return map;

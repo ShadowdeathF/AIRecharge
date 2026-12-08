@@ -19,6 +19,9 @@ public class JwtUtils {
 
     public JwtUtils(@Value("${jwt.secret}") String secret,
                     @Value("${jwt.expiration}") long expiration) {
+        if (secret.startsWith("<") || secret.contains("dev-secret-key-must-be-at-least-256-bits-long-for-hs256") || secret.startsWith("${")) {
+            throw new IllegalArgumentException("JWT_SECRET 必须使用部署环境独立生成的密钥");
+        }
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expiration = expiration;
     }

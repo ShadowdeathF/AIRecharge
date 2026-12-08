@@ -1,12 +1,12 @@
 "use client"
 
+import Link from "next/link"
 import { useState, useEffect } from "react"
 import { Search, UserCheck, UserX, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useLocale } from "@/lib/context"
 import { toast } from "sonner"
-import { adminUserApi, withMockFallback } from "@/services/api"
-import { mockAdminUserList } from "@/lib/mock-data"
+import { adminUserApi } from "@/services/api"
 import type { AdminUserItem } from "@/types"
 
 const ITEMS_PER_PAGE = 20
@@ -24,18 +24,7 @@ export default function AdminUsersPage() {
   const fetchUsers = async () => {
     setLoading(true)
     try {
-      const data = await withMockFallback(
-        () => adminUserApi.getList({
-          page: currentPage,
-          page_size: ITEMS_PER_PAGE,
-          keyword: debouncedSearch || undefined,
-        }),
-        () => mockAdminUserList({
-          keyword: debouncedSearch || undefined,
-          page: currentPage,
-          page_size: ITEMS_PER_PAGE,
-        })
-      )
+      const data = await adminUserApi.getList({page:currentPage,page_size:ITEMS_PER_PAGE,keyword:debouncedSearch || undefined})
       setUsers(data.list)
       setTotal(data.pagination.total)
     } catch {
@@ -64,10 +53,7 @@ export default function AdminUsersPage() {
   const handleToggleStatus = async (user: AdminUserItem) => {
     const newStatus: 0 | 1 = user.is_deleted === 0 ? 1 : 0
     try {
-      await withMockFallback(
-        () => adminUserApi.toggleStatus(user.id, newStatus),
-        () => null
-      )
+      await adminUserApi.toggleStatus(user.id,newStatus)
       toast.success(newStatus === 1 ? "已禁用" : "已启用")
       await fetchUsers()
     } catch (err: unknown) {
@@ -146,7 +132,8 @@ export default function AdminUsersPage() {
                       {new Date(user.created_at).toLocaleDateString()}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center justify-end">
+                      <div className="flex items-center justify-end gap-2">
+                        <Link className="text-xs text-primary underline" href={"/admin/wallet?user_id="+user.id}>余额与流水</Link>
                         <button
                           type="button"
                           className={cn(

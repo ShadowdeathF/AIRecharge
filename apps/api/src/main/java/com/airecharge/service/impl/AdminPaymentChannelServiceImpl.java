@@ -45,6 +45,7 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
             channel.setConfigData(serializeConfigData(req.get("config_data")));
         }
         if (req.containsKey("is_enabled")) channel.setEnabled((boolean) req.get("is_enabled"));
+        if (req.containsKey("fee_rate")) channel.setFeeRate(feeRate(req.get("fee_rate")));
         if (req.containsKey("sort_order")) channel.setSortOrder(((Number) req.get("sort_order")).intValue());
         paymentChannelRepository.save(channel);
     }
@@ -52,15 +53,20 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
     @Override
     @Transactional
     public void updateChannel(UUID id, Map<String, Object> req) {
-        PaymentChannel channel = paymentChannelRepository.findById(id)
+        PaymentChannel channel = paymentChannelRepository.lockForEdit(id)
                 .filter(c -> c.getIsDeleted() == 0)
                 .filter(c -> !"usdt".equalsIgnoreCase(c.getProviderType()) && !c.getChannelCode().toLowerCase().startsWith("usdt"))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "支付渠道不存在"));
         if (req.containsKey("channel_name")) channel.setChannelName((String) req.get("channel_name"));
         if (req.containsKey("config_data")) {
-            channel.setConfigData(mergeConfigData(req.get("config_data"), channel.getConfigData()));
+            String config = mergeConfigData(req.get("config_data"), channel.getConfigData());
+            if (!Objects.equals(deserializeConfigData(config), deserializeConfigData(channel.getConfigData()))) {
+                channel.setConfigData(config);
+                channel.setEpayRevisionId(null);
+            }
         }
         if (req.containsKey("is_enabled")) channel.setEnabled((boolean) req.get("is_enabled"));
+        if (req.containsKey("fee_rate")) channel.setFeeRate(feeRate(req.get("fee_rate")));
         if (req.containsKey("sort_order")) channel.setSortOrder(((Number) req.get("sort_order")).intValue());
         paymentChannelRepository.save(channel);
     }
@@ -68,15 +74,25 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
     @Override
     @Transactional
     public void deleteChannel(UUID id) {
-        PaymentChannel channel = paymentChannelRepository.findById(id)
+        PaymentChannel channel = paymentChannelRepository.lockForEdit(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "支付渠道不存在"));
         channel.setIsDeleted(1);
         paymentChannelRepository.save(channel);
     }
 
+    private java.math.BigDecimal feeRate(Object raw) {
+        try {
+            var rate = new java.math.BigDecimal(raw.toString()).setScale(6, java.math.RoundingMode.UNNECESSARY);
+            if (rate.signum() >= 0 && rate.compareTo(java.math.BigDecimal.ONE) <= 0) return rate;
+        } catch (RuntimeException invalid) {
+            // Report the same validation error for malformed and out-of-range rates.
+        }
+        throw new BusinessException(ErrorCode.BAD_REQUEST, "费率应为 0 至 1 之间的小数，最多六位小数");
+    }
+
     /** 需要在 API 响应中脱敏的敏感字段名 */
     private static final Set<String> SENSITIVE_KEYS = Set.of(
-            "api_token", "key", "secret", "password", "private_key"
+            "api_token", "key", "secret", "password", "private_key", "api_v3_key"
     );
 
     private Map<String, Object> toMap(PaymentChannel c) {
@@ -87,6 +103,7 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
         map.put("provider_type", c.getProviderType());
         map.put("config_data", maskSensitiveConfigData(deserializeConfigData(c.getConfigData())));
         map.put("is_enabled", c.isEnabled());
+        map.put("fee_rate", c.getFeeRate());
         map.put("sort_order", c.getSortOrder());
         map.put("created_at", c.getCreatedAt());
         return map;
@@ -102,12 +119,7 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
             if (masked.containsKey(sensitiveKey)) {
                 Object val = masked.get(sensitiveKey);
                 if (val instanceof String s && !s.isEmpty()) {
-                    // 保留前 4 位和后 2 位，中间用 **** 替代
-                    if (s.length() <= 8) {
-                        masked.put(sensitiveKey, s.substring(0, Math.min(2, s.length())) + "****");
-                    } else {
-                        masked.put(sensitiveKey, s.substring(0, 4) + "****" + s.substring(s.length() - 2));
-                    }
+                    masked.put(sensitiveKey, "****");
                 }
             }
         }
@@ -137,7 +149,7 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
         if (oldConfig != null) {
             for (String sensitiveKey : SENSITIVE_KEYS) {
                 Object newVal = newConfig.get(sensitiveKey);
-                if (newVal instanceof String s && s.contains("****")) {
+                if (newVal == null || "****".equals(newVal) || "".equals(newVal)) {
                     Object oldVal = oldConfig.get(sensitiveKey);
                     if (oldVal != null) {
                         newConfig.put(sensitiveKey, oldVal);

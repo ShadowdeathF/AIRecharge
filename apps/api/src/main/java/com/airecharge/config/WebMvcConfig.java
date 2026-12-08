@@ -25,7 +25,12 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     @Bean
     public RestTemplate restTemplate() {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
+            @Override protected void prepareConnection(java.net.HttpURLConnection connection, String method) throws java.io.IOException {
+                super.prepareConnection(connection, method);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         factory.setConnectTimeout(5_000);  // 连接超时 5 秒
         factory.setReadTimeout(15_000);    // 读取超时 15 秒
         return new RestTemplate(factory);
@@ -43,7 +48,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
             registry.addMapping("/**")
                     .allowedOriginPatterns("*")
                     .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                    .allowedHeaders("Content-Type", "Authorization", "X-Session-Token")
+                    .allowedHeaders("Content-Type", "Authorization", "X-Session-Token", "X-Order-Receipt", "X-Device-Id", "X-Turnstile-Token")
                     .exposedHeaders("X-Session-Token")
                     .allowCredentials(false)
                     .maxAge(3600);
@@ -51,7 +56,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
             registry.addMapping("/**")
                     .allowedOrigins(origins)
                     .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                    .allowedHeaders("Content-Type", "Authorization", "X-Session-Token")
+                    .allowedHeaders("Content-Type", "Authorization", "X-Session-Token", "X-Order-Receipt", "X-Device-Id", "X-Turnstile-Token")
                     .exposedHeaders("X-Session-Token")
                     .allowCredentials(true)
                     .maxAge(3600);

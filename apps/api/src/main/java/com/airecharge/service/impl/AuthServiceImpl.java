@@ -31,6 +31,7 @@ import java.util.Optional;
 public class AuthServiceImpl implements AuthService {
 
     private final UserRepository userRepository;
+    private final com.airecharge.wallet.WalletService wallets;
     private final CartItemRepository cartItemRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
@@ -61,6 +62,7 @@ public class AuthServiceImpl implements AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         user.setRole(UserRole.USER);
         userRepository.save(user);
+        wallets.account(user.getId());
 
         String token = jwtUtils.generateToken(user.getId(), user.getUsername(), user.getRole().name());
         return new AuthResponse(token, UserProfileResponse.from(user));
@@ -105,6 +107,10 @@ public class AuthServiceImpl implements AuthService {
             }
             userRepository.save(user);
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS, "用户名或密码错误");
+        }
+
+        if (passwordEncoder.upgradeEncoding(user.getPasswordHash())) {
+            user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         }
 
         // 登录成功：重置失败计数和锁定状态

@@ -16,7 +16,14 @@ public class FinanceOrderSync {
     @Service @RequiredArgsConstructor
     public static class Worker {
         private final FinanceTradeService trades;
+        private final com.airecharge.repository.OrderRepository orders;
         @Transactional(propagation=Propagation.REQUIRES_NEW)
-        public void sync(FinanceOrderEvent event){trades.syncOrder(event.orderId());}
+        public void sync(FinanceOrderEvent event){
+            orders.findById(event.orderId())
+                    .filter(o -> !"mock".equals(o.getPaymentMethod()))
+                    .filter(o -> o.getOrderType()!=com.airecharge.constant.OrderType.WALLET_RECHARGE)
+                    .filter(o -> !"wallet".equals(o.getPaymentMethod()) || o.getStatus()==com.airecharge.constant.OrderStatus.DELIVERED)
+                    .ifPresent(o -> trades.syncOrder(o.getId()));
+        }
     }
 }

@@ -2,7 +2,8 @@ server:
   port: 8083
   servlet:
     context-path: /api
-  forward-headers-strategy: native
+  # TrustedProxyFilter processes forwarding headers once, against the connection address.
+  forward-headers-strategy: none
 
 spring:
   autoconfigure:
@@ -10,7 +11,7 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/db}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:postgres}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 20        # 最大连接数（默认10，提升以应对并发下单+定时任务）
@@ -37,7 +38,7 @@ spring:
     host: ${MAIL_HOST:mail.example.com}
     port: ${MAIL_PORT:465}
     username: ${MAIL_USERNAME:noreply@example.com}
-    password: ${MAIL_PASSWORD:your_password}
+    password: ${MAIL_PASSWORD:}
     properties:
       mail:
         smtp:

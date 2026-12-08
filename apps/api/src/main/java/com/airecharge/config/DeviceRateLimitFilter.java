@@ -9,7 +9,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -17,7 +16,6 @@ import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -43,11 +41,6 @@ public class DeviceRateLimitFilter implements Filter {
     /** 合法 deviceId 格式：64 位十六进制（SHA-256 输出） */
     private static final Pattern DEVICE_ID_PATTERN = Pattern.compile("^[a-fA-F0-9]{64}$");
 
-
-    /** 受信代理 IP 列表 */
-    @Value("${rate-limit.trusted-proxies:127.0.0.1,::1,0:0:0:0:0:0:0:1}")
-    private String trustedProxiesConfig;
-    private volatile Set<String> trustedProxies;
 
     // ── 限流桶存储 ──
     private final Map<String, SlidingWindowCounter> deviceBuckets = new ConcurrentHashMap<>();
@@ -152,32 +145,7 @@ public class DeviceRateLimitFilter implements Filter {
             return deviceId;
         }
         // 降级为 IP
-        return resolveClientIp(request);
-    }
-
-    private String resolveClientIp(HttpServletRequest request) {
-        String remoteAddr = request.getRemoteAddr();
-        if (getTrustedProxies().contains(remoteAddr)) {
-            String realIp = request.getHeader("X-Real-IP");
-            if (StringUtils.hasText(realIp)) {
-                return realIp.trim();
-            }
-        }
-        return remoteAddr;
-    }
-
-    private Set<String> getTrustedProxies() {
-        if (trustedProxies == null) {
-            Set<String> set = ConcurrentHashMap.newKeySet();
-            if (trustedProxiesConfig != null) {
-                for (String ip : trustedProxiesConfig.split(",")) {
-                    String trimmed = ip.trim();
-                    if (!trimmed.isEmpty()) set.add(trimmed);
-                }
-            }
-            trustedProxies = set;
-        }
-        return trustedProxies;
+        return request.getRemoteAddr();
     }
 
     private void refreshConfig() {

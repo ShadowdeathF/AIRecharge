@@ -6,7 +6,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -35,12 +34,7 @@ public class WebhookIpFilter implements Filter {
     @Value("${webhook.allowed-domains:}")
     private String allowedDomainsConfig;
 
-    /** 与 RateLimitFilter 共用受信代理列表，确保 Nginx 反代后能正确解析来源 IP */
-    @Value("${rate-limit.trusted-proxies:127.0.0.1,::1,0:0:0:0:0:0:0:1}")
-    private String trustedProxiesConfig;
-
     private volatile Set<String> staticIps;
-    private volatile Set<String> trustedProxies;
     private volatile Set<String> resolvedDomainIps;
     private volatile long domainCacheExpiry = 0;
 
@@ -88,20 +82,6 @@ public class WebhookIpFilter implements Filter {
         return resolvedDomainIps;
     }
 
-    private Set<String> getTrustedProxies() {
-        if (trustedProxies == null) {
-            Set<String> set = ConcurrentHashMap.newKeySet();
-            if (trustedProxiesConfig != null) {
-                for (String ip : trustedProxiesConfig.split(",")) {
-                    String trimmed = ip.trim();
-                    if (!trimmed.isEmpty()) set.add(trimmed);
-                }
-            }
-            trustedProxies = set;
-        }
-        return trustedProxies;
-    }
-
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
             throws IOException, ServletException {
@@ -115,7 +95,7 @@ public class WebhookIpFilter implements Filter {
             boolean filterEnabled = !ips.isEmpty() || !domainIps.isEmpty();
 
             if (filterEnabled) {
-                String clientIp = resolveClientIp(httpRequest);
+                String clientIp = httpRequest.getRemoteAddr();
                 if (!ips.contains(clientIp) && !domainIps.contains(clientIp)) {
                     // 降级为仅告警：因网关回调 IP 频繁变动，不再直接拦截。
                     // 安全由 WebhookServiceImpl 的签名校验 + 服务端主动查询双重保障。
@@ -137,40 +117,5 @@ public class WebhookIpFilter implements Filter {
         } else {
             log.info("Webhook IP filter disabled (no allowed-ips or allowed-domains configured)");
         }
-    }
-
-    /**
-     * 解析客户端真实 IP。
-     * 生产环境经 Nginx 反代后 getRemoteAddr() 返回 Docker 网桥 IP（如 172.18.0.1），
-     * 需从代理头中获取真实来源 IP。
-     * <p>
-     * 优先使用 X-Real-IP（Nginx 用 $remote_addr 覆写，客户端无法伪造），
-     * X-Forwarded-For 的首项可被客户端注入，不适合用于安全决策。
-     */
-    private String resolveClientIp(HttpServletRequest request) {
-        String remoteAddr = request.getRemoteAddr();
-
-        if (getTrustedProxies().contains(remoteAddr)) {
-            // 优先 X-Real-IP：由 Nginx 设置为 $remote_addr，不可伪造
-            String realIp = request.getHeader("X-Real-IP");
-            if (StringUtils.hasText(realIp)) {
-                return realIp.trim();
-            }
-            // 回退 X-Forwarded-For：取最右侧非受信 IP（最后一个受信代理添加的）
-            String xff = request.getHeader("X-Forwarded-For");
-            if (StringUtils.hasText(xff)) {
-                String[] parts = xff.split(",");
-                // 从右向左找第一个不在 trusted-proxies 中的 IP
-                for (int i = parts.length - 1; i >= 0; i--) {
-                    String ip = parts[i].trim();
-                    if (!ip.isEmpty() && !getTrustedProxies().contains(ip)) {
-                        return ip;
-                    }
-                }
-                return parts[0].trim();
-            }
-        }
-
-        return remoteAddr;
     }
 }

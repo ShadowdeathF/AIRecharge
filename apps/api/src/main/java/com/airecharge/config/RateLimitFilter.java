@@ -8,11 +8,9 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.util.Map;
@@ -32,12 +30,6 @@ public class RateLimitFilter implements Filter {
     /** 登录端点独立限流桶（更严格） */
     private final Map<String, TokenBucket> loginBuckets = new ConcurrentHashMap<>();
 
-    /** 受信代理 IP 列表（只有来自受信代理的请求才读取 X-Forwarded-For） */
-    @Value("${rate-limit.trusted-proxies:127.0.0.1,::1,0:0:0:0:0:0:0:1}")
-    private String trustedProxiesConfig;
-
-    private volatile Set<String> trustedProxies;
-
     // Cache: rate limit config, refresh every 60s
     private volatile int cachedRateLimit = 20;
     private volatile long cacheExpiry = 0;
@@ -49,20 +41,6 @@ public class RateLimitFilter implements Filter {
     private static final Set<String> LOGIN_PATHS = Set.of(
             "/api/auth/login", "/api/auth/register"
     );
-
-    private Set<String> getTrustedProxies() {
-        if (trustedProxies == null) {
-            Set<String> set = ConcurrentHashMap.newKeySet();
-            if (trustedProxiesConfig != null) {
-                for (String ip : trustedProxiesConfig.split(",")) {
-                    String trimmed = ip.trim();
-                    if (!trimmed.isEmpty()) set.add(trimmed);
-                }
-            }
-            trustedProxies = set;
-        }
-        return trustedProxies;
-    }
 
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
@@ -76,7 +54,7 @@ public class RateLimitFilter implements Filter {
             return;
         }
 
-        String clientIp = resolveClientIp(httpRequest);
+        String clientIp = httpRequest.getRemoteAddr();
 
         // 登录/注册端点：独立的更严格限流（每分钟 LOGIN_RATE_PER_MINUTE 次）
         if (LOGIN_PATHS.contains(path)) {
@@ -116,36 +94,6 @@ public class RateLimitFilter implements Filter {
         httpResponse.setCharacterEncoding("UTF-8");
         httpResponse.getWriter().write(objectMapper.writeValueAsString(
                 ApiResponse.error(ErrorCode.TOO_MANY_REQUESTS, message)));
-    }
-
-    /**
-     * 解析客户端真实 IP。
-     * 仅当直连 IP 在受信代理列表中时，才读取代理头。
-     * 优先使用 X-Real-IP（Nginx 用 $remote_addr 覆写，客户端无法伪造），
-     * X-Forwarded-For 的首项可被客户端注入，不适合用于安全决策。
-     */
-    private String resolveClientIp(HttpServletRequest request) {
-        String remoteAddr = request.getRemoteAddr();
-
-        if (getTrustedProxies().contains(remoteAddr)) {
-            String realIp = request.getHeader("X-Real-IP");
-            if (StringUtils.hasText(realIp)) {
-                return realIp.trim();
-            }
-            String xff = request.getHeader("X-Forwarded-For");
-            if (StringUtils.hasText(xff)) {
-                String[] parts = xff.split(",");
-                for (int i = parts.length - 1; i >= 0; i--) {
-                    String ip = parts[i].trim();
-                    if (!ip.isEmpty() && !getTrustedProxies().contains(ip)) {
-                        return ip;
-                    }
-                }
-                return parts[0].trim();
-            }
-        }
-
-        return remoteAddr;
     }
 
     private int getRateLimit() {

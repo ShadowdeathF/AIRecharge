@@ -136,7 +136,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private void mergeCart(String sessionToken, java.util.UUID userId) {
-        List<CartItem> guestItems = cartItemRepository.findBySessionToken(sessionToken);
+        List<CartItem> guestItems = cartItemRepository.lockGuestCart(sessionToken);
         for (CartItem guestItem : guestItems) {
             Optional<CartItem> existing = cartItemRepository
                     .findByUserIdAndProductIdAndSpecId(userId, guestItem.getProductId(), guestItem.getSpecId());

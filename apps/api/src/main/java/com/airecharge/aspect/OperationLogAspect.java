@@ -3,7 +3,6 @@ package com.airecharge.aspect;
 import com.airecharge.annotation.LogOperation;
 import com.airecharge.context.RequestContext;
 import com.airecharge.service.OperationLogService;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.JoinPoint;
@@ -94,15 +93,6 @@ public class OperationLogAspect {
         if (attrs == null) {
             return "unknown";
         }
-        HttpServletRequest request = attrs.getRequest();
-        String xff = request.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(xff)) {
-            return xff.split(",")[0].trim();
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (StringUtils.hasText(realIp)) {
-            return realIp.trim();
-        }
-        return request.getRemoteAddr();
+        return attrs.getRequest().getRemoteAddr();
     }
 }

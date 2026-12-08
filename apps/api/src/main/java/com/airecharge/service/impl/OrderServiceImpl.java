@@ -120,7 +120,7 @@ public class OrderServiceImpl implements OrderService {
             var cart =
                     owner != null
                             ? cartItemRepository.lockUserCart(owner)
-                            : session == null
+                            : session == null || session.isBlank()
                                     ? List.<CartItem>of()
                                     : cartItemRepository.lockGuestCart(session);
             // A simultaneous checkout may have consumed the cart and committed its merchant order.

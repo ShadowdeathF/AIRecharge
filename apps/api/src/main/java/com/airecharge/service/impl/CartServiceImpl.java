@@ -13,6 +13,7 @@ import com.airecharge.service.CartService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -32,14 +33,14 @@ public class CartServiceImpl implements CartService {
     @Transactional
     public Map<String, Object> getCart(UUID userId, String sessionToken) {
         // 登录用户且有游客 sessionToken → 合并游客购物车到用户账户
-        if (userId != null && sessionToken != null) {
+        if (userId != null && StringUtils.hasText(sessionToken)) {
             mergeGuestCart(userId, sessionToken);
         }
 
         List<CartItem> items;
         if (userId != null) {
             items = cartItemRepository.findByUserId(userId);
-        } else if (sessionToken != null) {
+        } else if (StringUtils.hasText(sessionToken)) {
             items = cartItemRepository.findBySessionToken(sessionToken);
         } else {
             items = List.of();
@@ -79,7 +80,7 @@ public class CartServiceImpl implements CartService {
 
         // Generate session token for guest
         String resultSessionToken = sessionToken;
-        if (userId == null && resultSessionToken == null) {
+        if (userId == null && !StringUtils.hasText(resultSessionToken)) {
             resultSessionToken = UUID.randomUUID().toString();
         }
 
@@ -133,7 +134,7 @@ public class CartServiceImpl implements CartService {
                     Map.of("max", maxQuantity));
         }
 
-        CartItem item = cartItemRepository.findById(itemId)
+        CartItem item = cartItemRepository.lockItem(itemId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "购物车项不存在"));
         verifyOwnership(item, userId, sessionToken);
 
@@ -153,15 +154,18 @@ public class CartServiceImpl implements CartService {
     @Override
     @Transactional
     public void deleteItem(UUID userId, String sessionToken, UUID itemId) {
-        CartItem item = cartItemRepository.findById(itemId)
+        CartItem item = cartItemRepository.lockItem(itemId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "购物车项不存在"));
         verifyOwnership(item, userId, sessionToken);
         cartItemRepository.delete(item);
     }
 
     private void verifyOwnership(CartItem item, UUID userId, String sessionToken) {
-        if (userId != null && userId.equals(item.getUserId())) return;
-        if (sessionToken != null && sessionToken.equals(item.getSessionToken())) return;
+        if (item.getUserId() != null) {
+            if (item.getUserId().equals(userId)) return;
+        } else if (StringUtils.hasText(sessionToken) && sessionToken.equals(item.getSessionToken())) {
+            return;
+        }
         throw new BusinessException(ErrorCode.FORBIDDEN, "无权操作此购物车项");
     }
 
@@ -170,7 +174,7 @@ public class CartServiceImpl implements CartService {
      * 相同商品+规格的项合并数量，其余直接迁移归属。
      */
     private void mergeGuestCart(UUID userId, String sessionToken) {
-        List<CartItem> guestItems = cartItemRepository.findBySessionToken(sessionToken);
+        List<CartItem> guestItems = cartItemRepository.lockGuestCart(sessionToken);
         if (guestItems.isEmpty()) return;
 
         for (CartItem guestItem : guestItems) {

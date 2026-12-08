@@ -61,13 +61,14 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     const page = await login(env('KC_TEST_BUYER'),env('KC_TEST_BUYER_PASSWORD'))
     const sku = env('KC_TEST_PRODUCT_ID')
     await page.goto(new URL('/product/'+encodeURIComponent(sku),base).href,{waitUntil:'domcontentloaded'})
+    const buy = page.getByRole('button',{name:'立即购买',exact:true})
+    await buy.click({trial:true})
     await page.getByRole('spinbutton').fill(String(quantity))
-    const email = page.locator('input[type=email]')
-    if (await email.count() && await email.isEditable()) await email.fill(env('KC_TEST_EMAIL'))
+    await page.locator('input[type=email]').fill(env('KC_TEST_EMAIL'))
     await page.getByRole('button',{name:'模拟支付（测试）',exact:true}).click()
     const creation = page.waitForResponse(r => new URL(r.url()).pathname === '/api/orders'
       && r.request().method() === 'POST', {timeout:15000})
-    await page.getByRole('button',{name:'立即购买',exact:true}).click()
+    await buy.click()
     const createResponse = await creation
     const created = await createResponse.json()
     assert.equal(created.code,0,'Order creation returned '+created.code+' '+created.message)

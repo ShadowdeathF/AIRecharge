@@ -40,6 +40,16 @@ pending 表示兑换占用且等待可信结果；fulfilled 表示已配置的�
 
 商城生产依赖锁文件初查报告 4 条严重、31 条高危、30 条中危、5 条低危。升级 Next.js、sharp、zod 及受影响间接依赖后，本次生产和全量审计均为零告警。锁文件扫描覆盖已公开且能匹配当前版本的告警。它无法证明所有应用逻辑都安全。
 
+Java 另按 Spring Boot 发布包的 BOOT-INF/lib 提取 70 个公开 Maven 依赖的实际坐标与版本，使用 OSV 查询，按 GHSA 去重。Spring Boot 从 3.4.1 升到 3.5.16，并更新 Tomcat、Jackson、PostgreSQL JDBC 与 Log4j BOM。命中的库从 17 个降到 2 个，公告从 99 条降到 3 条。复扫按 GHSA 的等级为 2 条严重、1 条中危、0 条高危；针对应用源码未发现这三项所需的功能调用。公共依赖查询覆盖运行 JAR，不覆盖虚拟机、操作系统、边缘代理或实际部署配置。
+
+| 剩余 Spring Framework 6.2.19 公告 | 适用条件 | Spring 自评 |
+| --- | --- | --- |
+| [CVE-2026-47890](https://spring.io/security/cve-2026-47890/) | 使用 SSE 向其他用户传送包含用户可控数据的视图片段 | 低 |
+| [CVE-2026-47884](https://spring.io/security/cve-2026-47884/) | 启用受影响的 XSLT 视图 | 中 |
+| [CVE-2026-59281](https://spring.io/security/cve-2026-59281/) | 使用受影响的 EscapedErrors 错误渲染 | 中 |
+
+Spring 为这三项列出 6.2.20 企业支持补丁和 7.0.9 开源修复版本。若启用表中功能，应先更换到已修复的受支持版本。迁移 Spring Boot 4 / Framework 7 时须同时验证数据库、网关回调、鉴权和全部商城流程。另核对了 Tomcat 10.1.62 集群 TLS-PSK 公告；本次成品未包含相应集群组件，仓库也没有该配置。[Tomcat 安全公告](https://tomcat.apache.org/security-10.html)
+
 已修复访客购物车与账户数据的归属隔离，并统一限流、审计和来源记录的可信代理处理。部署需显式设置数据库密码，按实际连接地址配置 `RATE_LIMIT_TRUSTED_PROXIES`。可信代理须覆写 X-Real-IP，或将真实连接来源追加至 X-Forwarded-For。商城已有 CDK 库存仍保存可交付的卡码原文，需对数据库、备份和库存导出实施访问控制和磁盘加密。KC 保存指纹与加密业务引用的策略不覆盖商城历史库存。
 
 Java 客户端与真实本机 Node 中台使用一次性密钥完成互通验证，覆盖初次查单、签名兑换、原单重试和模拟履约方签名确认。Windows 可用中台仓库的 `scripts/Test-OrionInterop.ps1 -OrionRoot <已运行 Maven 测试的商城工作树>` 重跑。商城与中台联调没有使用真实卡台资金和客户凭据。

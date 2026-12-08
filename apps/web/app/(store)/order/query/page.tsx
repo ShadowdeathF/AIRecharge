@@ -1,10 +1,11 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef } from "react"
+import { Fragment, useState, useEffect, useCallback, useRef } from "react"
 import Link from "next/link"
 import { Search, Copy, Download, FileText, CheckCircle2, X, Clock, HelpCircle, ExternalLink } from "lucide-react"
 import { toast } from "sonner"
-import { useLocale, useSiteConfig } from "@/lib/context"
+import { useAuth, useLocale, useSiteConfig } from "@/lib/context"
+import { KcRedemption } from "@/components/store/kc-redemption"
 import { CheckoutRecovery } from "@/components/store/checkout-recovery"
 import { GuestReceiptRecovery } from "@/components/store/guest-receipt-recovery"
 import { captureGuestReceipt, isReceiptOrderId } from "@/lib/guest-receipt"
@@ -22,6 +23,7 @@ interface RecentQuery {
 
 export default function OrderQueryPage() {
   const { t } = useLocale()
+  const { user } = useAuth()
   const { config } = useSiteConfig()
   const [queryValue, setQueryValue] = useState("")
   const [orders, setOrders] = useState<OrderBrief[]>([])
@@ -352,18 +354,22 @@ export default function OrderQueryPage() {
                       </p>
                       <div className="rounded-md bg-muted p-3" onCopy={(e) => { const t = window.getSelection()?.toString(); if (t) { e.clipboardData.setData("text/plain", stripInvisible(t)); e.preventDefault() } }}>
                         {group.card_keys.map((key, kIdx) => (
-                          <div
-                            key={kIdx}
-                            className="flex items-center justify-between py-1"
-                          >
-                            <code className="min-w-0 break-all font-mono text-sm text-foreground">{key}</code>
-                            <button
-                              onClick={() => copyToClipboard(key)}
-                              className="text-muted-foreground hover:text-foreground"
-                            >
-                              <Copy className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          <Fragment key={key + kIdx}>
+                            <div className="flex items-center justify-between py-1">
+                              <code className="min-w-0 break-all font-mono text-sm text-foreground">{key}</code>
+                              <button
+                                onClick={() => copyToClipboard(key)}
+                                className="text-muted-foreground hover:text-foreground"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            {process.env.NEXT_PUBLIC_KC_REDEMPTION_ENABLED === "true" && user &&
+                              order.status === "DELIVERED" && deliver.status === "DELIVERED" &&
+                              /^KC-[A-HJ-NP-Z2-9]{26}$/.test(key) && (
+                                <KcRedemption key={user.id} orderId={order.id} code={key} />
+                              )}
+                          </Fragment>
                         ))}
                       </div>
                     </div>

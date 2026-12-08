@@ -118,6 +118,7 @@ jobs:
         with:
           context: .                # 构建上下文 = 仓库根目录（Dockerfile.web 需要 monorepo 配置文件）
           file: ./Dockerfile.web    # 指定 Dockerfile 路径
+          build-args: NEXT_PUBLIC_KC_REDEMPTION_ENABLED=${{ vars.KC_REDEMPTION_UI_ENABLED || 'false' }}
           push: true
           tags: ${{ steps.meta.outputs.web_tags }}    # 支持多 tag（tag 触发时含 :latest）
 

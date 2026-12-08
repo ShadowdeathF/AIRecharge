@@ -1,0 +1,147 @@
+package com.airecharge.recharge;
+
+import static com.airecharge.recharge.FulfillmentCatalog.bad;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.*;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+/** Server-to-server client. Setup is optional until KC redemption is enabled. */
+@Component
+public class KcClient {
+    private final ObjectMapper json;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4))
+            .followRedirects(HttpClient.Redirect.NEVER).build();
+    private final SecureRandom random = new SecureRandom();
+    private final String merchant, keyId;
+    private final URI base;
+    private final PrivateKey key;
+
+    public KcClient(ObjectMapper json, @Value("${KC_REDEMPTION_ENABLED:false}") boolean enabled,
+            @Value("${KC_BASE_URL:}") String address, @Value("${KC_MERCHANT_ID:}") String merchant,
+            @Value("${KC_SIGNING_KEY_ID:}") String keyId, @Value("${KC_SIGNING_KEY_FILE:}") String keyFile)
+            throws IOException, GeneralSecurityException {
+        this.json = json;
+        this.merchant = merchant;
+        this.keyId = keyId;
+        if (!enabled) { base = null; key = null; return; }
+        base = URI.create(address);
+        boolean local = "http".equals(base.getScheme()) && "127.0.0.1".equals(base.getHost());
+        if ((!local && !"https".equals(base.getScheme())) || base.getHost() == null
+                || base.getUserInfo() != null || base.getQuery() != null || base.getFragment() != null
+                || !Set.of("", "/").contains(base.getPath()) || !validId(merchant) || !validId(keyId))
+            throw new IllegalArgumentException("Invalid KC server or signing configuration");
+        String pem = Files.readString(Path.of(keyFile)).trim();
+        if (!pem.startsWith("-----BEGIN PRIVATE KEY-----") || !pem.endsWith("-----END PRIVATE KEY-----"))
+            throw new IllegalArgumentException("KC requires a PKCS8 signing key");
+        byte[] der = Base64.getDecoder().decode(pem.substring(27, pem.length()-25).replaceAll("\\s", ""));
+        try { key = KeyFactory.getInstance("Ed25519").generatePrivate(new PKCS8EncodedKeySpec(der)); }
+        finally { Arrays.fill(der, (byte)0); }
+    }
+
+    private static boolean validId(String value) {
+        return value != null && value.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
+    }
+
+    public String redeem(String code, UUID unit) {
+        String plan = call("/v1/codes/validate", Map.of("code", code)).path("plan").asText();
+        if (!validId(plan)) throw bad("KC 未返回有效套餐");
+        return status(call("/v1/redemptions", Map.of("code", code, "plan", plan, "clientOrder", unit.toString())), unit);
+    }
+
+    public String result(UUID unit) {
+        JsonNode data = call("/v1/redemptions/result", Map.of("clientOrder", unit.toString()));
+        return data == null ? "not_started" : status(data, unit);
+    }
+
+    private String status(JsonNode data, UUID unit) {
+        String state=data.path("status").asText();
+        if (!unit.toString().equals(data.path("clientOrder").asText()) || !Set.of("pending","fulfilled","failed").contains(state))
+            throw bad("KC 结果待核实，请查询原订单");
+        return state;
+    }
+
+    private JsonNode call(String path, Map<String,String> payload) {
+        if (key == null) throw bad("商城尚未启用 KC 兑换");
+        try {
+            byte[] raw=json.writeValueAsBytes(payload);
+            String timestamp=Long.toString(Instant.now().getEpochSecond());
+            byte[] entropy=new byte[16]; random.nextBytes(entropy);
+            var b64=Base64.getUrlEncoder().withoutPadding();
+            String nonce=b64.encodeToString(entropy);
+            String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw));
+            String canonical=String.join("\n","KC-MIDDLEWARE-REQUEST-V1",merchant,keyId,"POST",path,timestamp,nonce,digest);
+            Signature signer=Signature.getInstance("Ed25519");
+            signer.initSign(key);
+            signer.update(canonical.getBytes(StandardCharsets.UTF_8));
+            var request=HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(8))
+                    .header("Content-Type","application/json").header("X-KC-Principal",merchant)
+                    .header("X-KC-Key-Id",keyId).header("X-KC-Timestamp",timestamp).header("X-KC-Nonce",nonce)
+                    .header("X-KC-Signature",b64.encodeToString(signer.sign())).POST(HttpRequest.BodyPublishers.ofByteArray(raw)).build();
+            var response = sendBounded(http, request);
+            JsonNode data = json.readTree(response.body());
+            if (response.statusCode() == 404 && path.equals("/v1/redemptions/result") && data != null
+                    && "not_found".equals(data.path("error").asText())) return null;
+            if (response.statusCode() != 200) throw bad("KC 请求未确认，请保留原订单查询");
+            if (data == null || !data.isObject()) throw bad("KC 响应无效");
+            return data;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw bad("KC 请求已中断，请查询原订单");
+        } catch (IOException | GeneralSecurityException | ExecutionException | TimeoutException e) {
+            throw bad("KC 暂时不可用，请查询原订单");
+        }
+    }
+
+    static HttpResponse<byte[]> sendBounded(HttpClient client, HttpRequest request)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        Duration timeout = request.timeout().orElseThrow();
+        var exchange = client.sendAsync(request, info -> new BoundedBody());
+        try {
+            return exchange.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+        } finally {
+            if (!exchange.isDone()) exchange.cancel(true);
+        }
+    }
+
+    private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
+        private final HttpResponse.BodySubscriber<byte[]> body = HttpResponse.BodySubscribers.ofByteArray();
+        private Flow.Subscription upstream;
+        private int remaining = 4096;
+
+        @Override public CompletionStage<byte[]> getBody() { return body.getBody(); }
+        @Override public void onSubscribe(Flow.Subscription subscription) {
+            upstream = subscription;
+            body.onSubscribe(subscription);
+        }
+        @Override public void onNext(List<ByteBuffer> buffers) {
+            for (ByteBuffer buffer : buffers) {
+                if (buffer.remaining() > remaining) {
+                    upstream.cancel();
+                    body.onError(new IOException("KC response exceeds the byte limit"));
+                    return;
+                }
+                remaining -= buffer.remaining();
+            }
+            body.onNext(buffers);
+        }
+        @Override public void onError(Throwable failure) { body.onError(failure); }
+        @Override public void onComplete() { body.onComplete(); }
+    }
+}

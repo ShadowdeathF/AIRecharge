@@ -70,6 +70,33 @@ test('mock payment confirmation uses the current tab account and guest session',
   assert.equal(request.options.headers['X-Session-Token'],'test-mock-guest');
 });
 
+test('guest credentials disable redirects in API requests and order exports', async () => {
+  const viewer = tab();
+  const orderPath = '/orders/00000000-0000-4000-a000-000000000001/export';
+  viewer.session().setGuestToken('test-guest');
+  await viewer.api.request('/cart', {redirect: 'follow'});
+  await viewer.api.downloadRequest(orderPath);
+  for (const {options} of viewer.calls) {
+    assert.equal(options.headers['X-Session-Token'], 'test-guest');
+    assert.equal(options.redirect, 'error');
+  }
+  await viewer.api.downloadRequest('/admin/finance/trades/export');
+  assert.equal(viewer.calls[2].options.headers['X-Session-Token'], undefined);
+  assert.equal(viewer.calls[2].options.redirect, 'follow');
+});
+
+test('requests without guest credentials preserve the caller redirect policy', async () => {
+  const viewer = tab();
+  await viewer.api.request('/products');
+  await viewer.api.request('/products', {redirect: 'manual'});
+  await viewer.api.request('/products', {redirect: 'error'});
+  await viewer.api.request('/cart', {headers: {'x-session-token': 'test-guest'}, redirect: 'follow'});
+  assert.equal(viewer.calls[0].options.redirect ?? 'follow', 'follow');
+  assert.equal(viewer.calls[1].options.redirect, 'manual');
+  assert.equal(viewer.calls[2].options.redirect, 'error');
+  assert.equal(viewer.calls[3].options.redirect, 'error');
+});
+
 test('first anonymous checkout retains the same identity after a lost response',async()=>{
   const a=tab()
   let first

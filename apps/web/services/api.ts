@@ -149,6 +149,10 @@ function consumeTurnstileToken(): string | null {
 // Core request
 // ============================================================
 
+function hasGuestCredential(headers: Record<string, string>): boolean {
+  return Object.keys(headers).some(name => /^(?:x-session-token|x-order-receipt)$/i.test(name))
+}
+
 export async function request<T>(
   path: string,
   options: RequestInit = {}
@@ -189,7 +193,8 @@ export async function request<T>(
   if(receipt) headers["X-Order-Receipt"]=receipt
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
-    ...(receipt ? { redirect:"error" as const, cache:"no-store" as const, referrerPolicy:"no-referrer" as const } : {}),
+    ...(receipt ? { cache:"no-store" as const, referrerPolicy:"no-referrer" as const } : {}),
+    redirect: hasGuestCredential(headers) ? "error" : options.redirect,
     headers,
   })
 
@@ -224,7 +229,7 @@ export async function downloadRequest(path: string): Promise<Blob> {
   if(receipt) headers["X-Order-Receipt"]=receipt
   const sessionToken=getSessionToken()
   if(/^\/orders\/[\da-f-]+\/export$/i.test(path) && sessionToken) headers["X-Session-Token"]=sessionToken
-  const response=await fetch(`${API_BASE}${path}`, {headers,redirect:receipt?"error":"follow",cache:"no-store"})
+  const response=await fetch(`${API_BASE}${path}`, {headers,redirect:hasGuestCredential(headers)?"error":"follow",cache:"no-store"})
   if (response.status === 401) handleUnauthorized(token)
   if (!response.ok) {
     const body = await response.json().catch(() => null)

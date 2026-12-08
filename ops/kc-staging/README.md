@@ -10,4 +10,4 @@
 
 从商城仓库根目录执行 `node --test apps/web/tests/browser/kc-live.cjs`。设置 `WEB_TEST_URL` 和 `KC_TEST_URL` 指向本机回环或回环隧道，设置 `KC_TEST_CRYPTO_MODULE` 指向 KC 仓库的 `src/crypto.cjs`。测试履约方通过 `KC_TEST_FULFILLER_KEY`、`KC_TEST_FULFILLER_ID`、`KC_TEST_FULFILLER_KID` 配置。买家、第二名买家、商品和邮箱使用脚本顶部检查的 `KC_TEST_BUYER`、`KC_TEST_BUYER_PASSWORD`、`KC_TEST_OTHER_BUYER`、`KC_TEST_OTHER_PASSWORD`、`KC_TEST_PRODUCT_ID`、`KC_TEST_EMAIL`。从秘密存储向进程注入测试凭据。已有 Chrome 时可用 `CHROME_PATH` 指定程序，独立安装 Playwright 时可用 `PLAYWRIGHT_PATH` 指定模块。
 
-已用 Windows 的 Next.js 生产构建、Spring Boot 发布包、独立 PostgreSQL 17 和真实 KC 进程执行该用例。测试不拦截商城 API，模拟支付经商城后端入账，测试履约方走 KC 的正式签名接口。两张卡的状态都保存在中台账本。真实付款和线上账号授权另行验收。停止时使用 `docker compose stop` 保留测试数据，备份后才清理测试卷。
+已用 Windows 的 Next.js 生产构建、Spring Boot 发布包、独立 PostgreSQL 17 和真实 KC 进程执行该用例。设置 `KC_TEST_QUANTITY=1` 可核验单份订单，默认值 `2` 核验双份订单，两种均通过。测试不拦截商城 API，模拟支付经商城后端入账，测试履约方走 KC 的正式签名接口，回执保存在中台账本。真实付款和线上账号授权另行验收。停止时使用 `docker compose stop` 保留测试数据，备份后才清理测试卷。

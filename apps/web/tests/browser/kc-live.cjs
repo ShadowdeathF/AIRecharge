@@ -13,7 +13,9 @@ function env(name) {
   return value
 }
 
-test('live storefront, inventory and KC persist and recover both units of a test order', {timeout:120000}, async () => {
+test('live storefront, inventory and KC persist and recover a test order', {timeout:120000}, async () => {
+  const quantity = Number(process.env.KC_TEST_QUANTITY ?? '2')
+  assert.ok([1,2].includes(quantity),'KC_TEST_QUANTITY must be 1 or 2')
   const base = new URL(env('WEB_TEST_URL'))
   const kc = new URL(env('KC_TEST_URL'))
   for (const address of [base, kc]) assert.ok(['127.0.0.1','localhost','[::1]'].includes(address.hostname))
@@ -53,7 +55,7 @@ test('live storefront, inventory and KC persist and recover both units of a test
     const page = await login(env('KC_TEST_BUYER'),env('KC_TEST_BUYER_PASSWORD'))
     const sku = env('KC_TEST_PRODUCT_ID')
     await page.goto(new URL('/product/'+encodeURIComponent(sku),base).href,{waitUntil:'domcontentloaded'})
-    await page.getByRole('spinbutton').fill('2')
+    await page.getByRole('spinbutton').fill(String(quantity))
     const email = page.locator('input[type=email]')
     if (await email.count() && await email.isEditable()) await email.fill(env('KC_TEST_EMAIL'))
     await page.getByRole('button',{name:'模拟支付（测试）',exact:true}).click()
@@ -74,11 +76,11 @@ test('live storefront, inventory and KC persist and recover both units of a test
     await page.goto(delivery,{waitUntil:'domcontentloaded'})
 
     const check = page.getByRole('button',{name:'查看兑换状态',exact:true})
-    await check.nth(1).waitFor()
-    assert.equal(await check.count(),2)
+    await check.nth(quantity-1).waitFor()
+    assert.equal(await check.count(),quantity)
     const codes = await page.getByText(/^KC-[A-HJ-NP-Z2-9]{26}$/).allTextContents()
-    assert.equal(new Set(codes).size,2)
-    for (let i=0;i<2;i++) {
+    assert.equal(new Set(codes).size,quantity)
+    for (let i=0;i<quantity;i++) {
       await check.nth(i).click()
       await page.getByRole('button',{name:'申请兑换',exact:true}).click()
       await page.getByText('已提交，等待履约方确认。',{exact:true}).nth(i).waitFor()
@@ -103,7 +105,7 @@ test('live storefront, inventory and KC persist and recover both units of a test
     assert.equal(denied,400)
 
     const newJobs = (await partner('/v1/fulfillment/pending',{after:''})).items.filter(job=>!existing.has(job.orderId))
-    assert.equal(newJobs.length,2)
+    assert.equal(newJobs.length,quantity)
     for (const job of newJobs) await partner('/v1/fulfillment/confirm',{
       orderId:job.orderId,outcome:'entitlement_confirmed',reference:'TEST-'+job.orderId,
     })
@@ -114,11 +116,11 @@ test('live storefront, inventory and KC persist and recover both units of a test
     assert.equal(reopenedResponse.status(),200,'Reopened order delivery request failed')
     assert.equal((await reopenedResponse.json()).data?.[0]?.status,'DELIVERED')
     const recheck = page.getByRole('button',{name:'查看兑换状态',exact:true})
-    for (let i=0;i<2;i++) {
+    for (let i=0;i<quantity;i++) {
       await recheck.first().click()
       await page.getByText('履约方已确认权益到账。',{exact:true}).nth(i).waitFor()
     }
-    console.log('Store order '+orderId+' delivered two codes and recovered both signed test results.')
+    console.log('Store order '+orderId+' delivered '+quantity+' code(s) and recovered the signed test results.')
   } finally {
     await browser.close()
   }

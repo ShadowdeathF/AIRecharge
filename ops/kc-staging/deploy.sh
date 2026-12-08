@@ -77,6 +77,7 @@ if [[ ! -e "$ops/secrets" ]]; then
   pending="$(mktemp -d "$ops/.secrets.XXXXXXXX")"
   trap 'rm -rf -- "$pending"' EXIT
   install -d -m 0700 -o 1000 -g 1000 "$pending/kc"
+  install -d -m 0700 -o 1000 -g 1000 "$pending/keygen"
   install -d -m 0700 "$pending/mysql"
   db_password="$(openssl rand -hex 32)"
   openssl rand -hex 32 > "$pending/mysql/root-password"
@@ -95,14 +96,18 @@ if [[ ! -e "$ops/secrets" ]]; then
   } > "$pending/api.env"
   unset db_password
 
-  openssl genpkey -algorithm ED25519 -out "$pending/orion-signing-private.pem"
-  openssl genpkey -algorithm ED25519 -out "$pending/test-fulfiller-private.pem"
-  openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$pending/records-private.pem"
-  openssl pkey -in "$pending/orion-signing-private.pem" -pubout -out "$pending/kc/orion-public.pem"
-  openssl pkey -in "$pending/test-fulfiller-private.pem" -pubout -out "$pending/kc/test-fulfiller-public.pem"
-  openssl pkey -in "$pending/records-private.pem" -pubout -out "$pending/kc/records-public.pem"
-  chown 1000:1000 "$pending/orion-signing-private.pem"
-  chmod 0400 "$pending/orion-signing-private.pem"
+  docker run --rm --pull never --network none --user 1000:1000 \
+    --mount "type=bind,src=$pending/keygen,dst=/run/keygen" \
+    "$STAGING_KC_IMAGE" node bin/dev-keys.cjs /run/keygen >/dev/null
+  install -m 0400 -o 1000 -g 1000 "$pending/keygen/orion-private.pem" "$pending/orion-signing-private.pem"
+  install -m 0400 "$pending/keygen/test-fulfiller-private.pem" "$pending/test-fulfiller-private.pem"
+  install -m 0400 "$pending/keygen/records-private.pem" "$pending/records-private.pem"
+  for key in orion test-fulfiller records; do
+    install -m 0400 -o 1000 -g 1000 "$pending/keygen/$key-public.pem" "$pending/kc/$key-public.pem"
+    rm -- "$pending/keygen/$key-public.pem" "$pending/keygen/$key-private.pem"
+  done
+  rm -- "$pending/keygen/kc-dev.json"
+  rmdir -- "$pending/keygen"
   cat > "$pending/kc/principals.json" <<'JSON'
 {
   "principals": [
@@ -136,8 +141,15 @@ trap diagnostics EXIT
 
 "${compose[@]}" up -d --wait --wait-timeout 180 db
 "${compose[@]}" up -d --wait --wait-timeout 180 gateway kc
-curl --fail --silent --show-error --retry 20 --retry-delay 2 --retry-all-errors --max-time 5 \
-  "http://127.0.0.1:$port/api/categories" >/dev/null
+api_ready=false
+for attempt in {1..30}; do
+  if curl --fail --silent --max-time 5 "http://127.0.0.1:$port/api/categories" >/dev/null; then
+    api_ready=true
+    break
+  fi
+  sleep 2
+done
+[[ "$api_ready" == true ]] || fail 'Orion API did not become ready.'
 curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:$port/" >/dev/null
 printf 'Orion and KC are ready at http://127.0.0.1:%s/ (Compose project %s)\n' "$port" "$project"
 "${compose[@]}" ps

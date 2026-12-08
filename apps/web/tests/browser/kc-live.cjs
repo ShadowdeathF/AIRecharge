@@ -5,7 +5,9 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const { randomBytes } = require('node:crypto')
+const path = require('node:path')
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright')
+const { startCardPlatform } = require('./orbit-card-stage.cjs')
 
 function env(name) {
   const value = process.env[name]
@@ -13,13 +15,17 @@ function env(name) {
   return value
 }
 
-test('live storefront, inventory and KC persist and recover a test order', {timeout:120000}, async () => {
+test('live storefront, inventory and KC persist and recover a test order', {timeout:120000}, async (t) => {
   const quantity = Number(process.env.KC_TEST_QUANTITY ?? '2')
   assert.ok([1,2].includes(quantity),'KC_TEST_QUANTITY must be 1 or 2')
   const base = new URL(env('WEB_TEST_URL'))
   const kc = new URL(env('KC_TEST_URL'))
   for (const address of [base, kc]) assert.ok(['127.0.0.1','localhost','[::1]'].includes(address.hostname))
-  const { signRequest } = require(env('KC_TEST_CRYPTO_MODULE'))
+  const cryptoModule = env('KC_TEST_CRYPTO_MODULE')
+  const { signRequest } = require(cryptoModule)
+  const orbit = process.env.KC_TEST_CARD_PLATFORM === 'orbitcard'
+    ? await startCardPlatform(t,path.dirname(cryptoModule))
+    : null
   const privateKey = readFileSync(env('KC_TEST_FULFILLER_KEY'), 'utf8')
   const merchantId = env('KC_TEST_FULFILLER_ID')
   const keyId = env('KC_TEST_FULFILLER_KID')
@@ -106,9 +112,13 @@ test('live storefront, inventory and KC persist and recover a test order', {time
 
     const newJobs = (await partner('/v1/fulfillment/pending',{after:''})).items.filter(job=>!existing.has(job.orderId))
     assert.equal(newJobs.length,quantity)
-    for (const job of newJobs) await partner('/v1/fulfillment/confirm',{
-      orderId:job.orderId,outcome:'entitlement_confirmed',reference:'TEST-'+job.orderId,
-    })
+    for (const job of newJobs) {
+      if (orbit) await orbit.fund(job.orderId)
+      await partner('/v1/fulfillment/confirm',{
+        orderId:job.orderId,outcome:'entitlement_confirmed',reference:'TEST-'+job.orderId,
+      })
+    }
+    if (orbit) assert.equal(orbit.acceptedCount,quantity)
     const reopenedDelivery = page.waitForResponse(r =>
       new URL(r.url()).pathname === '/api/orders/deliver' && r.request().method() === 'POST')
     await page.reload({waitUntil:'domcontentloaded'})

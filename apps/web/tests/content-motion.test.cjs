@@ -47,7 +47,7 @@ test('missing elements and browsers without Web Animations render normally', () 
   assert.equal(animateContent({}, false), undefined);
 });
 
-function loadContentHook(element, preference, native = false) {
+function loadContentHook(element, preference) {
   const filename = path.join(__dirname, '../hooks/use-content-motion.ts');
   const source = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -56,7 +56,6 @@ function loadContentHook(element, preference, native = false) {
   const module = { exports: {} };
   const requireDependency = name => {
     if (name === 'react') return {
-      useRef: () => ({ current: element }),
       useEffect: (effect, dependencies) => effects.push({ effect, dependencies }),
     };
     if (name === '@/lib/motion') return loadMotion();
@@ -64,9 +63,8 @@ function loadContentHook(element, preference, native = false) {
   };
   vm.runInNewContext('(function(module,exports,require){' + source + '\n})', {
     window: { matchMedia: () => preference },
-    document: native ? { startViewTransition() {} } : {},
   })(module, module.exports, requireDependency);
-  return { useContentMotion: module.exports.useContentMotion, effects };
+  return { useContentMotion: module.exports.useContentMotion, effects, target: { current: element } };
 }
 
 test('content hook cancels the old animation and removes its listener on trigger change and unmount', () => {
@@ -74,16 +72,16 @@ test('content hook cancels the old animation and removes its listener on trigger
   const preference = { matches: false, addEventListener: (_, listener) => listeners.add(listener), removeEventListener: (_, listener) => listeners.delete(listener) };
   let started = 0;
   let cancelled = 0;
-  const { useContentMotion, effects } = loadContentHook({ animate() { started++; return { cancel() { cancelled++; } }; } }, preference);
-  useContentMotion('first');
+  const { useContentMotion, effects, target } = loadContentHook({ animate() { started++; return { cancel() { cancelled++; } }; } }, preference);
+  useContentMotion('/order/query', target);
   const firstCleanup = effects[0].effect();
-  assert.equal(effects[0].dependencies[0], 'first');
+  assert.deepEqual(Array.from(effects[0].dependencies), ['/order/query', target]);
   assert.equal(started, 1);
   assert.equal(listeners.size, 1);
-  useContentMotion('second');
+  useContentMotion('/order/query?orderId=2', target);
+  assert.deepEqual(Array.from(effects[1].dependencies), ['/order/query?orderId=2', target]);
   firstCleanup();
   const secondCleanup = effects[1].effect();
-  assert.equal(effects[1].dependencies[0], 'second');
   assert.equal(started, 2);
   assert.equal(cancelled, 1);
   assert.equal(listeners.size, 1);
@@ -97,13 +95,13 @@ test('content hook honors reduced motion on mount and cancels when the preferenc
   const preference = { matches: true, addEventListener: (_, listener) => listeners.add(listener), removeEventListener: (_, listener) => listeners.delete(listener) };
   let started = 0;
   let cancelled = 0;
-  const { useContentMotion, effects } = loadContentHook({ animate() { started++; return { cancel() { cancelled++; } }; } }, preference);
-  useContentMotion('reduced');
+  const { useContentMotion, effects, target } = loadContentHook({ animate() { started++; return { cancel() { cancelled++; } }; } }, preference);
+  useContentMotion('reduced', target);
   effects[0].effect()();
   assert.equal(started, 0);
   assert.equal(listeners.size, 0);
   preference.matches = false;
-  useContentMotion('animated');
+  useContentMotion('animated', target);
   const cleanup = effects[1].effect();
   assert.equal(started, 1);
   preference.matches = true;
@@ -111,33 +109,4 @@ test('content hook honors reduced motion on mount and cancels when the preferenc
   assert.equal(cancelled, 1);
   cleanup();
   assert.equal(listeners.size, 0);
-});
-
-test('native route transitions skip the secondary content animation', () => {
-  const preference = { matches: false };
-  let started = 0;
-  const { useContentMotion, effects } = loadContentHook({ animate() { started++; } }, preference, true);
-  useContentMotion('/cart', { native: true });
-  assert.equal(effects[0].effect(), undefined);
-  assert.equal(started, 0);
-});
-
-test('cached history restoration uses the fallback once even with native transitions available', () => {
-  const preference = { matches: false, addEventListener() {}, removeEventListener() {} };
-  let started = 0;
-  let cancelled = 0;
-  const { useContentMotion, effects } = loadContentHook({ animate() {
-    started++;
-    return { cancel() { cancelled++; } };
-  } }, preference, true);
-  const historyPath = { current: '/cart' };
-  useContentMotion('/cart', { native: true, historyPath });
-  const cleanup = effects[0].effect();
-  assert.equal(started, 1);
-  assert.equal(historyPath.current, null);
-  cleanup();
-  assert.equal(cancelled, 1);
-  useContentMotion('/profile', { native: true, historyPath });
-  assert.equal(effects[1].effect(), undefined);
-  assert.equal(started, 1);
 });

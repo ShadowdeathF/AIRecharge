@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import { useSearchParams } from "next/navigation"
 import { Search, ChevronDown, Eye, Download, ChevronLeft, ChevronRight, X, CheckCircle } from "lucide-react"
 import { cn, stripInvisible } from "@/lib/utils"
 import { useLocale } from "@/lib/context"
@@ -15,6 +16,11 @@ import type { AdminOrderItem, OrderCardKey } from "@/types"
 const ITEMS_PER_PAGE = 10
 
 export default function AdminOrdersPage() {
+  const keyword = (useSearchParams().get("keyword") || "").slice(0, 100)
+  return <OrdersList key={keyword} initialKeyword={keyword} />
+}
+
+function OrdersList({ initialKeyword }: { initialKeyword: string }) {
   const { t } = useLocale()
 
   const copyToClipboard = (text: string) => {
@@ -42,7 +48,7 @@ export default function AdminOrdersPage() {
   const [orders, setOrders] = useState<AdminOrderItem[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState("")
+  const [search, setSearch] = useState(initialKeyword)
   const [statusFilter, setStatusFilter] = useState("")
   const [paymentFilter, setPaymentFilter] = useState("")
   const [orderTypeFilter, setOrderTypeFilter] = useState("")
@@ -50,14 +56,10 @@ export default function AdminOrdersPage() {
   const [showDetail, setShowDetail] = useState<AdminOrderItem | null>(null)
   const [detailCardKeys, setDetailCardKeys] = useState<OrderCardKey[]>([])
 
-  const [debouncedSearch, setDebouncedSearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState(initialKeyword)
   const [markPaidConfirm, setMarkPaidConfirm] = useState<string | null>(null)
   const latestRequest = useRef(0)
   useEffect(() => () => { latestRequest.current++ }, [])
-  useEffect(() => {
-    const initial = new URLSearchParams(window.location.search).get("keyword") || ""
-    if (initial) { setSearch(initial.slice(0, 100)); setDebouncedSearch(initial.slice(0, 100)); setCurrentPage(1) }
-  }, [])
 
   const fetchOrders = async () => {
     const requestId = ++latestRequest.current

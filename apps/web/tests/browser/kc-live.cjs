@@ -23,9 +23,7 @@ test('live storefront, inventory and KC persist and recover a test order', {time
   for (const address of [base, kc]) assert.ok(['127.0.0.1','localhost','[::1]'].includes(address.hostname))
   const cryptoModule = env('KC_TEST_CRYPTO_MODULE')
   const { signRequest } = require(cryptoModule)
-  const orbit = process.env.KC_TEST_CARD_PLATFORM === 'orbitcard'
-    ? await startCardPlatform(t,path.dirname(cryptoModule))
-    : null
+  const orbit = await startCardPlatform(t,path.dirname(cryptoModule))
   const privateKey = readFileSync(env('KC_TEST_FULFILLER_KEY'), 'utf8')
   const merchantId = env('KC_TEST_FULFILLER_ID')
   const keyId = env('KC_TEST_FULFILLER_KID')
@@ -40,6 +38,17 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     }, body, signal:AbortSignal.timeout(10000)})
     assert.equal(res.status,200)
     return res.json()
+  }
+
+  async function storefrontRedemption(page, orderId, code, action) {
+    return page.evaluate(async ({orderId, code, action}) => {
+      const headers = {'Content-Type':'application/json',Authorization:'Bearer '+sessionStorage.getItem('auth_token')}
+      const response = await fetch('/api/user/kc/orders/'+orderId+'/'+action,{
+        method:'POST', headers, body:JSON.stringify({code}),
+      })
+      const json = await response.json()
+      return {status:response.status, redemption:json.data?.status}
+    },{orderId,code,action})
   }
 
   const browser = await chromium.launch({executablePath:process.env.CHROME_PATH})
@@ -92,36 +101,39 @@ test('live storefront, inventory and KC persist and recover a test order', {time
       await page.getByRole('button',{name:'申请兑换',exact:true}).click()
       await page.getByText('已提交，等待履约方确认。',{exact:true}).nth(i).waitFor()
     }
-    const repeat = await page.evaluate(async ({orderId, code})=>{
-      const headers = {'Content-Type':'application/json',Authorization:'Bearer '+sessionStorage.getItem('auth_token')}
-      const response = await fetch('/api/user/kc/orders/'+orderId+'/redeem',{
-        method:'POST', headers, body:JSON.stringify({code}),
-      })
-      return (await response.json()).data?.status
-    },{orderId,code:codes[0]})
-    assert.equal(repeat,'pending')
+    assert.deepEqual(await storefrontRedemption(page,orderId,codes[0],'redeem'),{status:200,redemption:'pending'})
 
     const other = await login(env('KC_TEST_OTHER_BUYER'),env('KC_TEST_OTHER_PASSWORD'))
-    const denied = await other.evaluate(async ({orderId, code})=>{
-      const result=await fetch('/api/user/kc/orders/'+orderId+'/result',{method:'POST',
-        headers:{'Content-Type':'application/json',Authorization:'Bearer '+sessionStorage.getItem('auth_token')},
-        body:JSON.stringify({code}),
-      })
-      return result.status
-    },{orderId,code:codes[0]})
-    assert.equal(denied,400)
+    for (const action of ['result','redeem']) {
+      assert.deepEqual(await storefrontRedemption(other,orderId,codes[0],action),{status:400,redemption:undefined})
+    }
 
     const newJobs = (await partner('/v1/fulfillment/pending',{after:''})).items.filter(job=>!existing.has(job.orderId))
     assert.equal(newJobs.length,quantity)
-    for (const job of newJobs) {
-      if (orbit) await orbit.fund(job.orderId)
-      // Encode digits as letters so a UUID cannot resemble a card number.
-      const reference = 'TEST-' + job.orderId.replace(/[0-9]/g, digit => 'ghijklmnop'[Number(digit)])
-      await partner('/v1/fulfillment/confirm',{
-        orderId:job.orderId,outcome:'entitlement_confirmed',reference,
-      })
+    for (const [index, job] of newJobs.entries()) {
+      await orbit.fund(job.orderId,index === 1)
+      assert.deepEqual(await orbit.subscriptionResult(job.orderId),{orderId:job.orderId,status:'processing'})
     }
-    if (orbit) assert.equal(orbit.acceptedCount,quantity)
+    assert.equal(orbit.acceptedCount,quantity)
+    for (const code of codes) {
+      assert.deepEqual(await storefrontRedemption(page,orderId,code,'result'),{status:200,redemption:'pending'})
+    }
+
+    const expectedStates = []
+    for (const job of newJobs) {
+      const upstream = await orbit.subscriptionResult(job.orderId)
+      assert.ok(['active','rejected'].includes(upstream.status))
+      const active = upstream.status === 'active'
+      const outcome = active ? 'entitlement_confirmed' : 'failed_confirmed'
+      const state = active ? 'fulfilled' : 'failed'
+      const final = await partner('/v1/fulfillment/confirm',{
+        orderId:upstream.orderId,outcome,reference:upstream.reference,
+      })
+      assert.equal(final.orderId,job.orderId)
+      assert.equal(final.status,state)
+      expectedStates.push(state)
+    }
+    assert.equal((await partner('/v1/fulfillment/pending',{after:''})).items.filter(job=>!existing.has(job.orderId)).length,0)
     const reopenedDelivery = page.waitForResponse(r =>
       new URL(r.url()).pathname === '/api/orders/deliver' && r.request().method() === 'POST')
     await page.reload({waitUntil:'domcontentloaded'})
@@ -129,11 +141,27 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     assert.equal(reopenedResponse.status(),200,'Reopened order delivery request failed')
     assert.equal((await reopenedResponse.json()).data?.[0]?.status,'DELIVERED')
     const recheck = page.getByRole('button',{name:'查看兑换状态',exact:true})
-    for (let i=0;i<quantity;i++) {
-      await recheck.first().click()
-      await page.getByText('履约方已确认权益到账。',{exact:true}).nth(i).waitFor()
+    const states = []
+    for (let i=quantity-1;i>=0;i--) {
+      const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === '/api/user/kc/orders/'+orderId+'/result'
+        && r.request().method() === 'POST' && r.request().postDataJSON()?.code === codes[i])
+      await recheck.nth(i).click()
+      const response = await refreshed
+      assert.equal(response.status(),200)
+      const state = (await response.json()).data.status
+      assert.ok(['fulfilled','failed'].includes(state))
+      states.push(state)
+      assert.deepEqual(await storefrontRedemption(page,orderId,codes[i],'redeem'),{status:200,redemption:state})
     }
-    console.log('Store order '+orderId+' delivered '+quantity+' code(s) and recovered the signed test results.')
+    assert.deepEqual(states.sort(),expectedStates.sort())
+    assert.deepEqual(states,quantity === 1 ? ['fulfilled'] : ['failed','fulfilled'])
+    const success = page.getByText('履约方已确认权益到账。',{exact:true})
+    const failure = page.getByText('履约方已确认兑换失败，请联系商家。',{exact:true})
+    await success.waitFor()
+    if (quantity === 2) await failure.waitFor()
+    else assert.equal(await failure.count(),0)
+    assert.equal(await page.getByRole('button',{name:'申请兑换',exact:true}).count(),0)
+    console.log('Store order '+orderId+' delivered '+quantity+' code(s). KC terminal states: '+states.join(', ')+'.')
   } finally {
     await browser.close()
   }

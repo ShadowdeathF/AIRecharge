@@ -23,8 +23,20 @@ async function startCardPlatform(t, sourceDirectory) {
 
   const accepted = new Map()
   const nonces = new Set()
+  const subscriptions = new Map()
   const backend = createServer(async (req,res)=>{
     try {
+      if (req.method === 'GET' && req.url?.startsWith('/fixture/subscriptions/')) {
+        const orderId = req.url.slice('/fixture/subscriptions/'.length)
+        const subscription = subscriptions.get(orderId)
+        if (!subscription) { res.writeHead(404).end(); return }
+        const status = subscription.checked ? subscription.outcome : 'processing'
+        subscription.checked = true
+        res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+          orderId, status, ...(status !== 'processing' ? { reference: subscription.reference } : {}),
+        }))
+        return
+      }
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
       const body = Buffer.concat(chunks)
@@ -76,7 +88,7 @@ async function startCardPlatform(t, sourceDirectory) {
   },{writes:true})
 
   return {
-    async fund(redemptionId) {
+    async fund(redemptionId, shouldDecline) {
       const request = {id:redemptionId,profile,action:'issue',product:'STAGE-PREPAID',amount:'10.00'}
       const pending = await funding.execute(request,platform)
       assert.equal(pending.state,'pending')
@@ -85,6 +97,22 @@ async function startCardPlatform(t, sourceDirectory) {
       const result = await funding.execute(request,platform)
       assert.equal(result.state,'succeeded')
       assert.equal(result.id,redemptionId)
+      assert.ok(Number.isSafeInteger(result.cardId) && result.cardId > 0)
+      assert.ok(!subscriptions.has(redemptionId))
+      subscriptions.set(redemptionId,{
+        outcome: shouldDecline ? 'rejected' : 'active',
+        reference: 'TEST-ENTITLEMENT-' + redemptionId.replace(/[0-9]/g, digit => 'ghijklmnop'[Number(digit)]),
+        checked: false,
+      })
+    },
+    async subscriptionResult(orderId) {
+      const reply = await fetch(new URL('/fixture/subscriptions/'+orderId, 'http://127.0.0.1:'+backend.address().port), {
+        signal:AbortSignal.timeout(5000), redirect:'error',
+      })
+      assert.equal(reply.status,200)
+      const result = await reply.json()
+      assert.equal(result.orderId,orderId)
+      return result
     },
     get acceptedCount() { return accepted.size },
   }

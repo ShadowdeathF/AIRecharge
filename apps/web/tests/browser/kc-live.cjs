@@ -115,8 +115,10 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     assert.equal(newJobs.length,quantity)
     for (const job of newJobs) {
       if (orbit) await orbit.fund(job.orderId)
+      // Encode digits as letters so a UUID cannot resemble a card number.
+      const reference = 'TEST-' + job.orderId.replace(/[0-9]/g, digit => 'ghijklmnop'[Number(digit)])
       await partner('/v1/fulfillment/confirm',{
-        orderId:job.orderId,outcome:'entitlement_confirmed',reference:'TEST-'+job.orderId,
+        orderId:job.orderId,outcome:'entitlement_confirmed',reference,
       })
     }
     if (orbit) assert.equal(orbit.acceptedCount,quantity)

@@ -25,6 +25,9 @@ import org.springframework.stereotype.Component;
 /** Server-to-server client. Setup is optional until KC redemption is enabled. */
 @Component
 public class KcClient {
+    private static final Set<String> REDEMPTION_STATES = Set.of(
+            "awaiting_authorization", "authorization_expired", "authorization_rejected",
+            "pending", "fulfilled", "failed");
     private final ObjectMapper json;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4))
             .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -72,7 +75,7 @@ public class KcClient {
 
     private String status(JsonNode data, UUID unit) {
         String state=data.path("status").asText();
-        if (!unit.toString().equals(data.path("clientOrder").asText()) || !Set.of("pending","fulfilled","failed").contains(state))
+        if (!unit.toString().equals(data.path("clientOrder").asText()) || !REDEMPTION_STATES.contains(state))
             throw bad("KC 结果待核实，请查询原订单");
         return state;
     }

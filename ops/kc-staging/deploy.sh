@@ -111,7 +111,7 @@ if [[ ! -e "$ops/secrets" ]]; then
   cat > "$pending/kc/principals.json" <<'JSON'
 {
   "principals": [
-    {"id":"orion","role":"merchant","keys":{"s1":"/run/kc-config/orion-public.pem"}},
+    {"id":"orion","role":"merchant","requireAccountAuthorization":true,"keys":{"s1":"/run/kc-config/orion-public.pem"}},
     {"id":"test-partner","role":"fulfiller","keys":{"f1":"/run/kc-config/test-fulfiller-public.pem"}}
   ],
   "recordKeyId":"r1",

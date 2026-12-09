@@ -27,7 +27,7 @@ test('live storefront, inventory and KC persist and recover a test order', {time
   const privateKey = readFileSync(env('KC_TEST_FULFILLER_KEY'), 'utf8')
   const merchantId = env('KC_TEST_FULFILLER_ID')
   const keyId = env('KC_TEST_FULFILLER_KID')
-  async function partner(path, payload) {
+  async function partner(path, payload, expectedStatus = 200) {
     const body = Buffer.from(JSON.stringify(payload))
     const timestamp = String(Math.floor(Date.now() / 1000))
     const nonce = randomBytes(16).toString('base64url')
@@ -36,7 +36,7 @@ test('live storefront, inventory and KC persist and recover a test order', {time
       'Content-Type':'application/json','X-KC-Principal':merchantId,'X-KC-Key-Id':keyId,
       'X-KC-Timestamp':timestamp,'X-KC-Nonce':nonce,'X-KC-Signature':signature,
     }, body, signal:AbortSignal.timeout(10000)})
-    assert.equal(res.status,200)
+    assert.equal(res.status,expectedStatus)
     return res.json()
   }
 
@@ -66,7 +66,11 @@ test('live storefront, inventory and KC persist and recover a test order', {time
       return page
     }
 
-    const existing = new Set((await partner('/v1/fulfillment/pending',{after:''})).items.map(x=>x.orderId))
+    const initialQueues = await Promise.all(['authorizations','pending'].map(queue=>partner('/v1/fulfillment/'+queue,{after:''})))
+    const existing = new Set(initialQueues.flatMap(reply=>reply.items.map(job=>job.orderId)))
+    async function newOrders(queue) {
+      return (await partner('/v1/fulfillment/'+queue,{after:''})).items.filter(job=>!existing.has(job.orderId))
+    }
     const page = await login(env('KC_TEST_BUYER'),env('KC_TEST_BUYER_PASSWORD'))
     const sku = env('KC_TEST_PRODUCT_ID')
     await page.goto(new URL('/product/'+encodeURIComponent(sku),base).href,{waitUntil:'domcontentloaded'})
@@ -99,17 +103,39 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     for (let i=0;i<quantity;i++) {
       await check.nth(i).click()
       await page.getByRole('button',{name:'申请兑换',exact:true}).click()
-      await page.getByText('已提交，等待履约方确认。',{exact:true}).nth(i).waitFor()
+      await page.getByText('等待履约方验证账号授权。',{exact:true}).nth(i).waitFor()
     }
-    assert.deepEqual(await storefrontRedemption(page,orderId,codes[0],'redeem'),{status:200,redemption:'pending'})
+    assert.deepEqual(await storefrontRedemption(page,orderId,codes[0],'redeem'),{status:200,redemption:'awaiting_authorization'})
 
     const other = await login(env('KC_TEST_OTHER_BUYER'),env('KC_TEST_OTHER_PASSWORD'))
     for (const action of ['result','redeem']) {
       assert.deepEqual(await storefrontRedemption(other,orderId,codes[0],action),{status:400,redemption:undefined})
     }
 
-    const newJobs = (await partner('/v1/fulfillment/pending',{after:''})).items.filter(job=>!existing.has(job.orderId))
+    const newJobs = await newOrders('authorizations')
     assert.equal(newJobs.length,quantity)
+    assert.deepEqual(await newOrders('pending'),[])
+    for (const job of newJobs) {
+      await partner('/v1/fulfillment/confirm',{
+        orderId:job.orderId,outcome:'entitlement_confirmed',reference:'TEST-PREMATURE',
+      },409)
+      const expired = await orbit.authorizationResult(job.orderId)
+      assert.equal(expired.outcome,'expired')
+      assert.equal((await partner('/v1/fulfillment/authorization',expired)).status,'authorization_expired')
+    }
+    for (let i=0;i<quantity;i++) {
+      await check.nth(i).click()
+      await page.getByText('账号授权已过期，请重新授权后查询。',{exact:true}).nth(i).waitFor()
+    }
+    assert.deepEqual(await newOrders('pending'),[])
+    assert.equal(orbit.acceptedCount,0)
+    for (const job of newJobs) {
+      const accepted = await orbit.authorizationResult(job.orderId)
+      assert.equal(accepted.outcome,'accepted')
+      assert.deepEqual(await partner('/v1/fulfillment/authorization',accepted),{orderId:job.orderId,status:'pending'})
+    }
+    assert.deepEqual(await newOrders('authorizations'),[])
+    assert.deepEqual(await newOrders('pending'),newJobs)
     for (const [index, job] of newJobs.entries()) {
       await orbit.fund(job.orderId,index === 1)
       assert.deepEqual(await orbit.subscriptionResult(job.orderId),{orderId:job.orderId,status:'processing'})
@@ -133,7 +159,7 @@ test('live storefront, inventory and KC persist and recover a test order', {time
       assert.equal(final.status,state)
       expectedStates.push(state)
     }
-    assert.equal((await partner('/v1/fulfillment/pending',{after:''})).items.filter(job=>!existing.has(job.orderId)).length,0)
+    assert.deepEqual(await newOrders('pending'),[])
     const reopenedDelivery = page.waitForResponse(r =>
       new URL(r.url()).pathname === '/api/orders/deliver' && r.request().method() === 'POST')
     await page.reload({waitUntil:'domcontentloaded'})
@@ -161,7 +187,8 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     if (quantity === 2) await failure.waitFor()
     else assert.equal(await failure.count(),0)
     assert.equal(await page.getByRole('button',{name:'申请兑换',exact:true}).count(),0)
-    console.log('Store order '+orderId+' delivered '+quantity+' code(s). KC terminal states: '+states.join(', ')+'.')
+    console.log('Store order '+orderId+' verified expired authorization, renewed authorization and '+quantity+
+      ' delivered code(s). KC terminal states: '+states.join(', ')+'.')
   } finally {
     await browser.close()
   }

@@ -6,6 +6,9 @@ import { request } from "@/services/api"
 
 const labels = {
   not_started: ["尚未申请兑换。", "Redemption has not been requested."],
+  awaiting_authorization: ["等待履约方验证账号授权。", "Waiting for the provider to verify account authorization."],
+  authorization_expired: ["账号授权已过期，请重新授权后查询。", "Account authorization expired. Authorize again and check the status."],
+  authorization_rejected: ["账号授权未通过，请检查后重新授权。", "Account authorization was rejected. Check your account and authorize again."],
   pending: ["已提交，等待履约方确认。", "Submitted. Waiting for the provider to confirm."],
   fulfilled: ["履约方已确认权益到账。", "The provider confirmed your entitlement."],
   failed: ["履约方已确认兑换失败，请联系商家。", "The provider confirmed the redemption failed. Contact the seller."],

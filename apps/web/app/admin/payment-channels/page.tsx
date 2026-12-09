@@ -53,11 +53,7 @@ const PROVIDER_OPTIONS: ProviderOption[] = [
     description: "直接对接支付宝开放平台，需要企业资质",
     channels: [{ code: "alipay", name: "支付宝" }],
     configFields: [
-      { key: "appid", label: "应用 AppID", placeholder: "支付宝开放平台应用 AppID" },
-      { key: "private_key", label: "应用私钥", placeholder: "RSA2 私钥", type: "password" },
-      { key: "alipay_public_key", label: "支付宝公钥", placeholder: "支付宝平台提供的公钥", type: "password" },
-      { key: "gateway_url", label: "网关地址", placeholder: "https://openapi.alipay.com/gateway.do" },
-      { key: "notify_url", label: "异步回调地址", placeholder: "例如：https://yourdomain.com/api/payments/webhook/alipay" },
+      { key: "profile", label: "服务器配置名称", placeholder: "例如 merchant-live-v1，密钥从服务器读取" },
     ],
   },
   {

@@ -12,3 +12,12 @@ export function paymentLink(value?: string): string {
     return ""
   }
 }
+
+export function isAlipayCashier(value: string): boolean {
+  if (!paymentLink(value)) return false
+  const url = new URL(value)
+  const method = url.searchParams.get("method")
+  return url.protocol === "https:" && !url.port && url.pathname === "/gateway.do" &&
+    ["openapi.alipay.com", "openapi-sandbox.dl.alipaydev.com"].includes(url.hostname) &&
+    (method === "alipay.trade.page.pay" || method === "alipay.trade.wap.pay")
+}

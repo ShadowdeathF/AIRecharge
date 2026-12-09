@@ -31,7 +31,7 @@ class RemovedFeaturesTests {
         var repository = mock(PaymentChannelRepository.class);
         var channel = channel("usdt_trc20", "usdt");
         when(repository.findByChannelCodeAndIsDeleted("usdt_trc20", 0)).thenReturn(Optional.of(channel));
-        var service = new PaymentServiceImpl(repository, null, null, null, new ObjectMapper(), mock(MockPaymentService.class), null);
+        var service = new PaymentServiceImpl(repository, null, null, null, new ObjectMapper(), mock(MockPaymentService.class), null, null);
         assertThrows(BusinessException.class, () -> service.createPayment(UUID.randomUUID(), "usdt_trc20", BigDecimal.ONE, "pc"));
     }
 
@@ -50,7 +50,7 @@ class RemovedFeaturesTests {
     @Test
     void administratorsCannotRecreateRemovedChannel() {
         var repository = mock(PaymentChannelRepository.class);
-        var service = new AdminPaymentChannelServiceImpl(repository, new ObjectMapper());
+        var service = new AdminPaymentChannelServiceImpl(repository, new ObjectMapper(), null);
         assertThrows(BusinessException.class, () -> service.createChannel(Map.of("channel_code", "custom", "provider_type", "usdt")));
         assertThrows(BusinessException.class, () -> service.createChannel(Map.of("channel_code", "usdt_bep20", "provider_type", "epay")));
         verifyNoInteractions(repository);

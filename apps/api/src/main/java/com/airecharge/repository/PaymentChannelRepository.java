@@ -13,7 +13,7 @@ import java.util.UUID;
 public interface PaymentChannelRepository extends JpaRepository<PaymentChannel, UUID> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select c from PaymentChannel c where c.channelCode=:code and c.isDeleted=0")
+    @Query("select c from PaymentChannel c where c.channelCode=:code and c.enabled=true and c.isDeleted=0")
     Optional<PaymentChannel> lockForCheckout(String code);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

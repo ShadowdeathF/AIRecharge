@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { use } from "react"
 import Link from "next/link"
-import { paymentLink } from "@/lib/payment-link"
+import { isAlipayCashier, paymentLink } from "@/lib/payment-link"
 import { useRouter } from "next/navigation"
 import {
   Clock,
@@ -61,6 +61,7 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
 
   // 微信移动端：jspay 走 JSAPI（需微信内置浏览器），普通浏览器只能展示二维码
   const isWechatMobile = isMobile && ["wechat", "wxpay"].includes(paymentMethod.toLowerCase())
+  const directAlipay = paymentMethod === "alipay" && isAlipayCashier(payUrlH5)
   // 初始化：获取订单状态 + QR code + H5 pay URL + 真实倒计时
   useEffect(() => {
     // 检查是否已跳转过支付 App（从 sessionStorage 恢复状态）
@@ -96,7 +97,7 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
   // H5 自动跳转（移动端 + 有 payUrl + PENDING 状态 + 未跳转过 + 非微信）
   // 微信 jspay 走 JSAPI（需微信浏览器），普通浏览器不能 H5 跳转，只能扫码
   useEffect(() => {
-    if (!isMobile || !payUrlH5 || status !== "PENDING" || isWechatMobile) return
+    if (!isMobile || !payUrlH5 || status !== "PENDING" || isWechatMobile || directAlipay) return
     const storageKey = `pay_redirected_${orderId}`
     if (sessionStorage.getItem(storageKey)) {
       setHasRedirected(true)
@@ -105,7 +106,7 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
     sessionStorage.setItem(storageKey, "1")
     setHasRedirected(true)
     window.location.href = payUrlH5
-  }, [isMobile, payUrlH5, status, orderId, isWechatMobile])
+  }, [isMobile, payUrlH5, status, orderId, isWechatMobile, directAlipay])
 
   // Countdown timer — 仅在服务端返回真实倒计时后才开始递减
   // 倒计时归零时仅停止递减，不单方面设置 EXPIRED — 等待下一次轮询从服务端获取真实状态
@@ -336,6 +337,17 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
               {t(mockPaying ? "payment.mockProcessing" : "payment.mockConfirm")}
             </button>
           </div>
+        ) : directAlipay ? (
+          <>
+            {timeLeft > 0 && (
+              <a href={payUrlH5} rel="noreferrer"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground">
+                {t("payment.continuePay")}
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            )}
+            <p className="text-sm text-muted-foreground">{t("payment.detecting")}</p>
+          </>
         ) : (!isMobile || isWechatMobile) ? (
           /* ========== PC / 微信移动端 — 二维码视图 ========== */
           <>

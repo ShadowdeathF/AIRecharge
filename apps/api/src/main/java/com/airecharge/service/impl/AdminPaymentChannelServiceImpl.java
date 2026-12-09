@@ -8,6 +8,7 @@ import com.airecharge.entity.PaymentChannel;
 import com.airecharge.exception.BusinessException;
 import com.airecharge.repository.PaymentChannelRepository;
 import com.airecharge.service.AdminPaymentChannelService;
+import com.airecharge.service.AlipayGateway;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
 
     private final PaymentChannelRepository paymentChannelRepository;
     private final ObjectMapper objectMapper;
+    private final AlipayGateway alipay;
 
     @Override
     public List<?> listChannels() {
@@ -47,6 +49,7 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
         if (req.containsKey("is_enabled")) channel.setEnabled((boolean) req.get("is_enabled"));
         if (req.containsKey("fee_rate")) channel.setFeeRate(feeRate(req.get("fee_rate")));
         if (req.containsKey("sort_order")) channel.setSortOrder(((Number) req.get("sort_order")).intValue());
+        validateNativeAlipay(channel);
         paymentChannelRepository.save(channel);
     }
 
@@ -68,6 +71,7 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
         if (req.containsKey("is_enabled")) channel.setEnabled((boolean) req.get("is_enabled"));
         if (req.containsKey("fee_rate")) channel.setFeeRate(feeRate(req.get("fee_rate")));
         if (req.containsKey("sort_order")) channel.setSortOrder(((Number) req.get("sort_order")).intValue());
+        validateNativeAlipay(channel);
         paymentChannelRepository.save(channel);
     }
 
@@ -78,6 +82,20 @@ public class AdminPaymentChannelServiceImpl implements AdminPaymentChannelServic
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "支付渠道不存在"));
         channel.setIsDeleted(1);
         paymentChannelRepository.save(channel);
+    }
+
+    private void validateNativeAlipay(PaymentChannel channel) {
+        if (!AlipayGateway.PROVIDER.equals(channel.getProviderType())) return;
+        if (!"alipay".equals(channel.getChannelCode()))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "支付宝直连渠道编码必须为 alipay");
+        var cfg = deserializeConfigData(channel.getConfigData());
+        String profile = cfg == null ? "" : Objects.toString(cfg.get("profile"), "").trim();
+        if (channel.isEnabled()) alipay.profile(profile);
+        String normalized = serializeConfigData(Map.of("profile", profile));
+        if (!normalized.equals(channel.getConfigData())) {
+            channel.setConfigData(normalized);
+            channel.setEpayRevisionId(null);
+        }
     }
 
     private java.math.BigDecimal feeRate(Object raw) {

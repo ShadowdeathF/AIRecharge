@@ -15,6 +15,7 @@ import com.airecharge.repository.OrderItemRepository;
 import com.airecharge.repository.OrderRepository;
 import com.airecharge.repository.PaymentChannelRepository;
 import com.airecharge.service.EpayService;
+import com.airecharge.service.AlipayGateway;
 import com.airecharge.service.EpayService.ChannelConfig;
 import com.airecharge.service.EpayService.EpayResult;
 import com.airecharge.service.PaymentService;
@@ -47,6 +48,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final ObjectMapper objectMapper;
     private final MockPaymentService mockPayments;
     private final EpayChannelRevisionRepository revisions;
+    private final AlipayGateway alipay;
 
     @Override
     @Transactional
@@ -61,12 +63,18 @@ public class PaymentServiceImpl implements PaymentService {
         if (order.getEpayRevisionId() != null) return;
         if (method == null || !EPAY_TYPE_MAP.containsKey(method)) throw channelUnavailable();
         PaymentChannel channel = paymentChannelRepository.lockForCheckout(method)
-                .filter(PaymentChannel::isEnabled).filter(c -> "epay".equals(c.getProviderType()))
+                .filter(PaymentChannel::isEnabled)
+                .filter(c -> "epay".equals(c.getProviderType())
+                        || ("alipay".equals(method) && AlipayGateway.PROVIDER.equals(c.getProviderType())))
                 .orElseThrow(PaymentServiceImpl::channelUnavailable);
         BigDecimal rate = channel.getFeeRate();
         if (rate == null || rate.signum() < 0 || rate.compareTo(BigDecimal.ONE) > 0)
             throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "支付渠道费率无效");
-        parseChannelConfig(channel.getConfigData(), method);
+        if (AlipayGateway.PROVIDER.equals(channel.getProviderType())) {
+            alipay.profile(parseConfigData(channel.getConfigData()).get("profile"));
+        } else {
+            parseChannelConfig(channel.getConfigData(), method);
+        }
         if (channel.getEpayRevisionId() == null) {
             var revision = revisions.saveAndFlush(new EpayChannelRevision(channel));
             channel.setEpayRevisionId(revision.getId());
@@ -81,11 +89,21 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     public ChannelConfig confirmationConfig(Order order) {
-        if (order.getEpayRevisionId() == null) return null;
-        return revisions.findById(order.getEpayRevisionId())
-                .filter(revision -> revision.getChannelCode().equals(order.getPaymentMethod()))
+        return revision(order).filter(r -> "epay".equals(r.getProviderType()))
                 .map(revision -> parseChannelConfig(revision.getConfigData(), revision.getChannelCode()))
                 .orElse(null);
+    }
+
+    public AlipayGateway.Profile alipayConfirmationConfig(Order order) {
+        return revision(order).filter(r -> AlipayGateway.PROVIDER.equals(r.getProviderType()))
+                .map(r -> alipay.profile(parseConfigData(r.getConfigData()).get("profile")))
+                .orElse(null);
+    }
+
+    private java.util.Optional<EpayChannelRevision> revision(Order order) {
+        if (order.getEpayRevisionId() == null) return java.util.Optional.empty();
+        return revisions.findById(order.getEpayRevisionId())
+                .filter(r -> r.getChannelCode().equals(order.getPaymentMethod()));
     }
 
     @Override
@@ -113,14 +131,20 @@ public class PaymentServiceImpl implements PaymentService {
         if(!paymentMethod.equals(order.getPaymentMethod()) || order.getActualAmount()==null || order.getActualAmount().compareTo(amount)!=0)
             throw new BusinessException(ErrorCode.BAD_REQUEST, "支付参数与订单快照不一致");
         if (order.getStatus()!=com.airecharge.constant.OrderStatus.PENDING) return buildResult(order);
-        ChannelConfig config = confirmationConfig(order);
-        if (config == null) throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "订单缺少原商户配置，请联系管理员核实");
         if (PaymentLinks.safe(order.getPaymentUrl()) != null || PaymentLinks.safe(order.getQrcodeUrl()) != null) {
             log.info("Returning cached payment URL for order: {}", orderId);
             return buildResult(order);
         }
 
-        createEpayPayment(config, order, paymentMethod, amount, device);
+        var direct = alipayConfirmationConfig(order);
+        if (direct != null) {
+            order.setPaymentUrl(alipay.checkout(direct, orderId, amount, order.getExpiresAt(), device));
+            orderRepository.save(order);
+        } else {
+            ChannelConfig config = confirmationConfig(order);
+            if (config == null) throw new BusinessException(ErrorCode.CHANNEL_UNAVAILABLE, "订单缺少原商户配置，请联系管理员核实");
+            createEpayPayment(config, order, paymentMethod, amount, device);
+        }
         return buildResult(order);
     }
 

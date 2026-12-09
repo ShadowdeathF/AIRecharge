@@ -9,4 +9,6 @@ public interface WebhookService {
      */
     String processEpayCallback(Map<String, String> params);
 
+    String processAlipayCallback(Map<String, String> params);
+
 }

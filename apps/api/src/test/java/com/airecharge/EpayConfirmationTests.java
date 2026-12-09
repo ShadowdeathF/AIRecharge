@@ -20,7 +20,7 @@ class EpayConfirmationTests {
     final EpayService epay = mock(EpayService.class);
     final PaymentServiceImpl payments = mock(PaymentServiceImpl.class);
     final PaidOrderService settlement = mock(PaidOrderService.class);
-    final WebhookServiceImpl callbacks = new WebhookServiceImpl(events, orders, epay, payments, settlement);
+    final WebhookServiceImpl callbacks = new WebhookServiceImpl(events, orders, epay, payments, settlement, null);
     final EpayService.ChannelConfig config = new EpayService.ChannelConfig("merchant", "fixture", "https://gateway.invalid", "", "");
     final Order order = new Order();
     final Map<String,String> params = new HashMap<>();

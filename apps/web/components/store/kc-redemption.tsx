@@ -16,7 +16,26 @@ const stages = {
   failed: ["兑换失败", "Redemption failed"],
 } as const
 type Status = keyof typeof stages
-type RedemptionResult = { status: Status; fulfillmentMode?: "test"; finishedAt?: string; testSubscriptionOrder?: string }
+const milestoneLabels = {
+  order_created: ["KC 兑换订单已创建", "KC redemption order created"],
+  account_checked: ["账号资料已核对", "Account details checked"],
+  payment_prepared: ["付款卡已选定", "Payment card selected"],
+  upstream_order_created: ["卡台订阅订单已创建", "Subscription order accepted by the provider"],
+  payment_succeeded: ["支付成功", "Payment succeeded"],
+  payment_failed: ["支付失败", "Payment failed"],
+  subscription_confirmed: ["订阅已确认", "Subscription confirmed"],
+  subscription_failed: ["订阅失败", "Subscription failed"],
+} as const
+type Milestone = {stage: keyof typeof milestoneLabels; at: string}
+type RedemptionResult = { status: Status; fulfillmentMode?: "test"; finishedAt?: string; testSubscriptionOrder?: string; progress?: Milestone[] }
+
+function eventLabel(stage: Milestone["stage"], demo: boolean, zh: boolean) {
+  if (demo && stage === "payment_succeeded") return zh ? "模拟支付成功" : "Test payment succeeded"
+  if (demo && stage === "payment_failed") return zh ? "模拟支付失败" : "Test payment failed"
+  if (demo && stage === "subscription_confirmed") return zh ? "测试订阅已确认" : "Test subscription confirmed"
+  if (demo && stage === "subscription_failed") return zh ? "测试订阅失败" : "Test subscription failed"
+  return milestoneLabels[stage][zh ? 0 : 1]
+}
 
 async function readStatus(path: string, code: string, action: "result" | "redeem", signal?: AbortSignal) {
   const data = await request<RedemptionResult>(`${path}/${action}`, {
@@ -24,9 +43,21 @@ async function readStatus(path: string, code: string, action: "result" | "redeem
   })
   if (typeof data?.status !== "string" || !Object.hasOwn(stages, data.status)) throw new Error("Invalid redemption status")
   const result: RedemptionResult = { status: data.status }
+  if (action === "result") {
+    if (data.fulfillmentMode === "test") result.fulfillmentMode = "test"
+    if (Array.isArray(data.progress)) {
+      const seen = new Set<string>()
+      result.progress = data.progress.filter(event => {
+        if (!event || typeof event.stage !== "string" || !Object.hasOwn(milestoneLabels, event.stage) || seen.has(event.stage) ||
+            typeof event.at !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(event.at) ||
+            !Number.isFinite(Date.parse(event.at))) return false
+        seen.add(event.stage)
+        return true
+      }).sort((a,b) => Date.parse(a.at) - Date.parse(b.at))
+    }
+  }
   if (action === "result" && (data.status === "fulfilled" || data.status === "failed")) {
     if (data.fulfillmentMode === "test") {
-      result.fulfillmentMode = "test"
       const order = data.testSubscriptionOrder
       if (typeof order === "string" && order.length === 24 && /^SIM-SUB-[A-F0-9]{16}$/.test(order)) result.testSubscriptionOrder = order
     }
@@ -45,20 +76,26 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
   const status = result?.status ?? null
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [readFailed, setReadFailed] = useState(false)
   const [reveal, setReveal] = useState(false)
   const [partner, setPartner] = useState<URL | null>(null)
-  const active = useRef<AbortController | null>(null)
+  const active = useRef<{controller: AbortController; background: boolean} | null>(null)
+  const failures = useRef(0)
   const orderCard = useRef<HTMLElement>(null)
   const openButton = useRef<HTMLButtonElement>(null)
   const restoreButton = useRef(false)
   const path = guest ? `/orders/${encodeURIComponent(orderId)}/kc` : `/user/kc/orders/${encodeURIComponent(orderId)}`
 
-  const run = useCallback(async (authorize = false) => {
-    if (active.current) return
+  const run = useCallback(async (authorize = false, background = false) => {
+    if (active.current) {
+      if (background || !active.current.background) return
+      active.current.controller.abort()
+    }
     const controller = new AbortController()
-    active.current = controller
-    setBusy(true)
-    setError("")
+    active.current = {controller, background}
+    let timedOut = false
+    const timeout = window.setTimeout(() => { timedOut = true; controller.abort() }, 20000)
+    if (!background) { setBusy(true); setError("") }
     let openingPartner = false
     try {
       let next = await readStatus(path, code, "result", controller.signal)
@@ -68,6 +105,9 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
       }
       if (controller.signal.aborted) return
       setResult(next)
+      failures.current = 0
+      setReadFailed(false)
+      if (["pending", "fulfilled", "failed"].includes(next.status)) setPartner(null)
       if (!authorize || !["awaiting_authorization", "authorization_expired", "authorization_rejected"].includes(next.status)) return
       openingPartner = true
       const data = await request<{ authorizationUrl: string }>(`${path}/authorization`, {
@@ -79,15 +119,17 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
           url.username || url.password || url.search || !/^#[A-Za-z0-9_-]{43}$/.test(url.hash)) throw new Error()
       if (!controller.signal.aborted) setPartner(url)
     } catch (err) {
-      if (!controller.signal.aborted) {
-        const fallback = openingPartner
-          ? (zh ? "暂时无法打开账号授权页，请稍后重试。" : "Authorization is unavailable. Try again later.")
-          : (zh ? "暂时无法确认兑换状态，请重新查询。" : "Status is unavailable. Check again.")
-        setError(openingPartner && err instanceof Error && err.message ? err.message : fallback)
-        if (!openingPartner) setResult(previous => previous?.status === "pending" ? previous : null)
+      if (active.current?.controller === controller && (!controller.signal.aborted || timedOut)) {
+        if (openingPartner) setError(err instanceof Error && err.message ? err.message :
+          (zh ? "暂时无法打开账号授权页，请稍后重试。" : "Authorization is unavailable. Try again later."))
+        else {
+          failures.current = Math.min(failures.current + 1, 4)
+          setReadFailed(true)
+        }
       }
     } finally {
-      if (active.current === controller) { active.current = null; setBusy(false) }
+      window.clearTimeout(timeout)
+      if (active.current?.controller === controller) { active.current = null; if (!background) setBusy(false) }
     }
   }, [path, code, zh])
 
@@ -108,44 +150,76 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
   }, [partner, busy])
 
   useEffect(() => {
+    failures.current = 0
+    setResult(null)
+    setReadFailed(false)
+    setPartner(null)
+    setReveal(false)
     void run()
-    const onShow = (e: PageTransitionEvent) => { if (e.persisted) void run() }
-    window.addEventListener("pageshow", onShow)
     return () => {
-      active.current?.abort()
+      active.current?.controller.abort()
       active.current = null
-      window.removeEventListener("pageshow", onShow)
     }
   }, [run])
 
   useEffect(() => {
-    if (status !== "pending") return
-    function refresh() { if (!document.hidden) void run() }
-    const firstCheck = window.setTimeout(refresh, 3000)
-    const timer = window.setInterval(refresh, 12000)
-    document.addEventListener("visibilitychange", refresh)
-    return () => {
-      window.clearTimeout(firstCheck)
-      window.clearInterval(timer)
-      document.removeEventListener("visibilitychange", refresh)
+    if (status === "fulfilled" || status === "failed") return
+    const poll = readFailed || status === "pending" || status === "awaiting_authorization" || Boolean(partner)
+    let stopped = false
+    let timer: number
+    const baseDelay = Math.max(status === "pending" ? 2500 : 6000, total * 1100)
+    function schedule() {
+      window.clearTimeout(timer)
+      if (!stopped && poll && !document.hidden) {
+        const delay = Math.max(baseDelay, Math.min(60000, baseDelay * 2 ** failures.current))
+        timer = window.setTimeout(refresh, delay + (number - 1) * 150)
+      }
     }
-  }, [run, status])
+    async function refresh() {
+      if (!stopped && !document.hidden) await run(false, true)
+      schedule()
+    }
+    function onVisible() {
+      window.clearTimeout(timer)
+      if (!document.hidden) void refresh()
+    }
+    function onShow(event: PageTransitionEvent) { if (event.persisted) onVisible() }
+    schedule()
+    document.addEventListener("visibilitychange", onVisible)
+    window.addEventListener("pageshow", onShow)
+    window.addEventListener("online", onVisible)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      document.removeEventListener("visibilitychange", onVisible)
+      window.removeEventListener("pageshow", onShow)
+      window.removeEventListener("online", onVisible)
+    }
+  }, [run, status, readFailed, partner, total, number])
 
   const completed = status === "fulfilled"
   const attention = status === "authorization_expired" || status === "authorization_rejected" || status === "failed"
   const needsAccount = status === "not_started" || status === "awaiting_authorization" || status === "authorization_expired" || status === "authorization_rejected"
   const Icon = completed ? CheckCircle2 : attention ? CircleAlert : status === "pending" ? Clock3 : UserRoundCheck
   const demo = result?.fulfillmentMode === "test"
+  const history = result?.progress
+  const lastStage = history?.at(-1)?.stage
   const finishedAt = (completed || status === "failed") && result?.finishedAt
   const progress = completed ? 3 : status === "pending" || status === "failed" ? 2 : needsAccount ? 1 : 0
   const labels = zh ? ["卡密已发放", "确认账号", "充值结果"] : ["Code issued", "Confirm account", "Result"]
-  const step = !status ? (error ? (zh ? "进度暂不可用" : "Status unavailable") : (zh ? "正在查询兑换进度" : "Checking status"))
+  const step = !status ? (readFailed ? (zh ? "进度暂不可用" : "Status unavailable") : (zh ? "正在查询兑换进度" : "Checking status"))
     : completed && demo ? (zh ? "测试履约已完成" : "Test fulfillment complete")
-    : status === "failed" && demo ? (zh ? "测试履约失败" : "Test fulfillment failed") : stages[status][zh ? 0 : 1]
+    : status === "failed" && demo ? (zh ? "测试履约失败" : "Test fulfillment failed")
+    : status === "pending" && lastStage === "payment_failed" ? eventLabel(lastStage,demo,zh)
+    : status === "pending" && lastStage === "payment_succeeded" ? (zh ? "等待订阅确认" : "Awaiting subscription confirmation")
+    : status === "pending" && lastStage === "upstream_order_created" ? (zh ? "等待支付结果" : "Awaiting payment result")
+    : status === "pending" && lastStage === "payment_prepared" ? (zh ? "等待卡台受理" : "Awaiting provider acceptance")
+    : status === "pending" && lastStage === "account_checked" ? (zh ? "等待准备支付" : "Awaiting payment preparation")
+    : stages[status][zh ? 0 : 1]
   const unit = total > 1 ? (zh ? `第 ${number} 份 / 共 ${total} 份` : `Item ${number} of ${total}`) : (zh ? "充值进度" : "Redemption progress")
   const description = completed ? (demo ? (zh ? "测试履约方已回传成功结果，本次演示没有开通真实订阅。" : "The test partner confirmed success. No live subscription was activated.")
       : (zh ? "履约方已确认到账。请打开目标账号查看套餐及到期时间。" : "The provider confirmed delivery. Check your plan and expiry in the target account."))
-    : status === "pending" ? (zh ? "账号已确认，正在等待履约结果。页面会自动更新，你也可以稍后从订单查看。" : "Account confirmed. This order updates automatically when the provider reports a result.")
+    : status === "pending" ? (zh ? "本单进度自动更新。" : "This order updates automatically.")
     : status === "failed" ? (zh ? "履约方已返回失败结果。联系商家时请提供这笔订单的订单号。" : "The provider reported a failure. Give the seller this order number for assistance.")
     : needsAccount ? (attention ? (zh ? "请重新打开账号确认面板，核对接收订阅的账号后再提交。" : "Open account confirmation again and verify the account for this subscription.")
       : (zh ? "卡密已随订单发放。确认接收订阅的账号后，即可用这张卡开始充值。" : "Your code is ready. Confirm which account should receive the subscription to start redemption.")) : ""
@@ -182,11 +256,24 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
             <h4 role="status" className="text-xl font-semibold tracking-tight">{step}</h4>
           </div>
           {description && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{description}</p>}
-          {finishedAt && <p className="mt-2 text-xs text-muted-foreground">{zh ? "完成时间" : "Completed"} <time dateTime={finishedAt}>{new Date(finishedAt).toLocaleString(zh ? "zh-CN" : "en-US")}</time></p>}
+          {finishedAt && <p className="mt-2 text-xs text-muted-foreground">{zh ? "完成时间" : "Completed"} <time data-completion-time dateTime={finishedAt}>{new Date(finishedAt).toLocaleString(zh ? "zh-CN" : "en-US")}</time></p>}
           {result?.testSubscriptionOrder && <dl className="mt-2 flex flex-wrap items-baseline gap-x-2 text-xs">
             <dt className="text-muted-foreground">{zh ? "测试上游单号" : "Test provider order"}</dt>
             <dd className="break-all font-mono">{result.testSubscriptionOrder}</dd>
           </dl>}
+          {history && history.length > 0 && <ol aria-label={zh ? "履约记录" : "Fulfillment history"} className="mt-4 space-y-0.5 border-t border-border pt-3">
+            {history.map(({stage,at}) => {
+              const failed = stage === "payment_failed" || stage === "subscription_failed"
+              const Mark = failed ? CircleAlert : CheckCircle2
+              return <li key={stage} data-kc-stage={stage} className="flex min-w-0 items-baseline gap-2 rounded py-1 text-sm">
+                <Mark aria-hidden="true" size={15} className={`shrink-0 self-center ${failed ? "text-destructive" : "text-emerald-700 dark:text-emerald-400"}`}/>
+                <span>{eventLabel(stage,demo,zh)}</span>
+                <time dateTime={at} className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground"
+                  title={new Date(at).toLocaleString(zh ? "zh-CN" : "en-US")}>{new Date(at).toLocaleTimeString(zh ? "zh-CN" : "en-US", {hour12:false})}</time>
+              </li>
+            })}
+          </ol>}
+          {readFailed && <p role="alert" className="mt-2 text-sm text-amber-800 dark:text-amber-300">{zh ? "暂时无法确认兑换状态，正在自动重试。" : "Connection interrupted. Retrying automatically."}</p>}
           {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
           <div className="mt-4 flex flex-wrap items-center gap-2 empty:hidden">
             {needsAccount && <button ref={openButton} type="button" disabled={busy} onClick={() => void run(true)}
@@ -195,7 +282,7 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
             </button>}
             {status === "failed" && (support ? <a className="rounded-lg border px-3 py-2 text-sm font-medium" href={support} rel="noreferrer">{zh ? "联系商家" : "Contact seller"}</a>
               : onCopy && <button type="button" className="rounded-lg border px-3 py-2 text-sm font-medium" onClick={()=>onCopy(orderId)}>{zh ? "复制订单号" : "Copy order number"}</button>)}
-            {!completed && (status || error) && <button type="button" onClick={() => void run()} disabled={busy} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground hover:bg-muted disabled:opacity-50"><RefreshCw size={14} aria-hidden="true" />{zh ? "刷新进度" : "Refresh status"}</button>}
+            {!completed && status !== "failed" && (status || error || readFailed) && <button type="button" onClick={() => void run()} disabled={busy} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground hover:bg-muted disabled:opacity-50"><RefreshCw size={14} aria-hidden="true" />{zh ? "刷新进度" : "Refresh status"}</button>}
           </div>
         </>}
       </div>

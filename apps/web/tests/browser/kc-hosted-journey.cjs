@@ -256,7 +256,8 @@ test('a guest pays, pastes an account, and receives the signed result of the poo
   assert.equal(submission.declaredExpiry,Date.parse(recipient.expires))
   const expectedTarget = createHash('sha256').update(submission.ticket+'\0'+recipient.user.email.toLowerCase()).digest('hex')
   assert.ok(submission.targetRef===expectedTarget,'submitted target must match the pasted recipient for this ticket')
-  await processing
+  const firstPending = await data(await processing)
+  assert.ok(firstPending.progress?.some(event => event.stage === 'account_checked'))
   await panel.waitFor({state:'detached'})
   assert.deepEqual(partnerPosts,['/preflight','/preflight','/confirm','/confirm'])
   page.off('request',recordRequest)
@@ -264,13 +265,17 @@ test('a guest pays, pastes an account, and receives the signed result of the poo
   const receipt = await data(await reported('fulfilled'))
   assert.equal(receipt.fulfillmentMode,'test')
   assert.match(receipt.testSubscriptionOrder,/^SIM-SUB-[A-F0-9]{16}$/)
+  const expectedStages = ['order_created','account_checked','payment_prepared','upstream_order_created','payment_succeeded','subscription_confirmed']
+  assert.deepEqual(receipt.progress.map(event => event.stage),expectedStages)
+  assert.ok(receipt.progress.every(event => Number.isFinite(Date.parse(event.at))))
   assert.equal(typeof receipt.finishedAt,'string')
   assert.ok(Number.isFinite(Date.parse(receipt.finishedAt)), 'the confirmed receipt must include a valid completion time')
 
   const completed = page.locator('[data-kc-status="fulfilled"]')
-  const time = completed.locator('time')
+  const time = completed.locator('time[data-completion-time]')
   const expectedText = await page.evaluate(value => new Date(value).toLocaleString('zh-CN'),receipt.finishedAt)
   async function checkDisplayedReceipt() {
+    for (const stage of expectedStages) await completed.locator('[data-kc-stage="'+stage+'"]').waitFor({state:'visible'})
     await completed.getByText('测试履约已完成',{exact:true}).waitFor()
     await completed.getByText('测试上游单号',{exact:true}).waitFor()
     await completed.getByText(receipt.testSubscriptionOrder,{exact:true}).waitFor()
@@ -285,6 +290,7 @@ test('a guest pays, pastes an account, and receives the signed result of the poo
   const refreshed = await data(await persisted)
   assert.equal(refreshed.fulfillmentMode,receipt.fulfillmentMode)
   assert.equal(refreshed.testSubscriptionOrder,receipt.testSubscriptionOrder)
+  assert.deepEqual(refreshed.progress,receipt.progress)
   assert.equal(refreshed.finishedAt,receipt.finishedAt)
   const reopened = (await data(await reissued)).find(record => record.order_id === orderId)
   const sameCards = reopened.groups.flatMap(group => group.card_keys)

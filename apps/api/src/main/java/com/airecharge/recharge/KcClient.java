@@ -31,6 +31,9 @@ public class KcClient {
     private static final Set<String> REDEMPTION_STATES = Set.of(
             "awaiting_authorization", "authorization_expired", "authorization_rejected",
             "pending", "fulfilled", "failed");
+    private static final Set<String> PROGRESS_STAGES = Set.of(
+            "order_created", "account_checked", "payment_prepared", "upstream_order_created",
+            "payment_succeeded", "payment_failed", "subscription_confirmed", "subscription_failed");
     private final ObjectMapper json;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4))
             .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -75,7 +78,10 @@ public class KcClient {
     public record RedemptionResult(String status,
             @JsonProperty("finishedAt") String finishedAt,
             @JsonProperty("fulfillmentMode") String fulfillmentMode,
-            @JsonProperty("testSubscriptionOrder") String testSubscriptionOrder) {}
+            @JsonProperty("testSubscriptionOrder") String testSubscriptionOrder,
+            List<ProgressEvent> progress) {}
+
+    public record ProgressEvent(String stage, String at) {}
 
     public String result(UUID unit) {
         return receipt(unit).status();
@@ -83,14 +89,33 @@ public class KcClient {
 
     public RedemptionResult receipt(UUID unit) {
         JsonNode data = call("/v1/redemptions/result", Map.of("clientOrder", unit.toString()));
-        String state = data == null ? "not_started" : status(data, unit);
-        var statusOnly = new RedemptionResult(state, null, null, null);
-        if (!"fulfilled".equals(state) && !"failed".equals(state)) return statusOnly;
+        if (data == null) return new RedemptionResult("not_started", null, null, null, null);
+        String state = status(data, unit);
+        List<ProgressEvent> progress = progressEvents(data.path("progress"), state);
         String mode = "test".equals(data.path("fulfillmentMode").textValue()) ? "test" : null;
+        if (!"fulfilled".equals(state) && !"failed".equals(state)) {
+            return new RedemptionResult(state, null, "pending".equals(state) && progress != null ? mode : null, null, progress);
+        }
         String order = data.path("testSubscriptionOrder").textValue();
         if (mode == null || order == null || !order.matches("SIM-SUB-[A-F0-9]{16}")) order = null;
-        if ("failed".equals(state) && order == null) return statusOnly;
-        return new RedemptionResult(state, utcTimestamp(data.path("finishedAt").textValue()), mode, order);
+        if ("failed".equals(state) && order == null) return new RedemptionResult(state, null, null, null, progress);
+        return new RedemptionResult(state, utcTimestamp(data.path("finishedAt").textValue()), mode, order, progress);
+    }
+
+    private static List<ProgressEvent> progressEvents(JsonNode events, String state) {
+        if (!events.isArray()) return null;
+        List<ProgressEvent> progress = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (JsonNode event : events) {
+            String stage = event.path("stage").textValue();
+            if (stage == null || !PROGRESS_STAGES.contains(stage)) continue;
+            if ("subscription_confirmed".equals(stage) && !"fulfilled".equals(state)) continue;
+            if ("subscription_failed".equals(stage) && !"failed".equals(state)) continue;
+            String at = utcTimestamp(event.path("at").textValue());
+            if (at != null && seen.add(stage)) progress.add(new ProgressEvent(stage, at));
+        }
+        if (seen.contains("payment_succeeded") && seen.contains("payment_failed")) return null;
+        return progress.isEmpty() ? null : List.copyOf(progress);
     }
 
     private static String utcTimestamp(String value) {

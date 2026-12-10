@@ -9,6 +9,60 @@ const orderId = '00000000-0000-4000-8000-000000000002'
 const code = 'KC-' + 'A'.repeat(26)
 const receipt = 'B'.repeat(43)
 
+test('two delivered codes track distinct evidence automatically, recover after interruption and stop at terminal states', async t => {
+  const browser = await chromium.launch({executablePath:process.env.CHROME_PATH})
+  t.after(() => browser.close())
+  const page = await browser.newPage({locale:'zh-CN'})
+  const codes = [code,'KC-'+'C'.repeat(26)]
+  const reads = [0,0]
+  const writes = []
+  const stages = ['order_created','account_checked','payment_prepared','upstream_order_created','payment_succeeded','subscription_confirmed']
+  const history = stages.map((stage,i) => ({stage,at:'2026-12-10T08:00:0'+i+'.000Z'}))
+  await page.route('**/api/**', async route => {
+    const req = route.request(), path = new URL(req.url()).pathname.slice(4)
+    let data = {}
+    if (path === '/orders/query') data = [{id:orderId,status:'DELIVERED',order_type:'CART',actual_amount:2}]
+    if (path === '/orders/deliver') data = [{order_id:orderId,status:'DELIVERED',groups:[{product_title:'Fixture',card_keys:codes}]}]
+    if (path === '/cart') data = {items:[],total_amount:0,item_count:0}
+    if (path.includes('/kc/')) {
+      if (!path.endsWith('/result')) writes.push(path)
+      const i = codes.indexOf(req.postDataJSON().code)
+      assert.ok(i >= 0)
+      const n = ++reads[i]
+      data = {status:n === 1 ? 'awaiting_authorization' : 'pending',fulfillmentMode:'test',progress:history.slice(0,n === 1 ? 1 : 3)}
+      if (i === 0 && n === 3) return route.fulfill({status:503,json:{code:503,message:'Offline fixture'}})
+      if (i === 0 && n === 4) data.progress = history.slice(0,5)
+      if (i === 0 && n >= 5) data = {...data,status:'fulfilled',progress:history}
+      if (i === 1 && n >= 3) data = {...data,status:'failed',progress:[
+        ...history.slice(0,4),{...history[4],stage:'payment_failed'},{...history[5],stage:'subscription_failed'},
+      ]}
+    }
+    return route.fulfill({json:{code:0,data}})
+  })
+  const url = new URL('/order/query?orderId='+orderId+'#receipt='+receipt,base)
+  await page.goto(url.href)
+  const first = page.getByRole('region',{name:'第 1 份 / 共 2 份'})
+  const second = page.getByRole('region',{name:'第 2 份 / 共 2 份'})
+  await first.locator('[data-kc-stage="order_created"]').waitFor()
+  await first.getByRole('status',{exact:true}).filter({hasText:'等待卡台受理'}).waitFor()
+  await first.getByRole('alert').filter({hasText:'自动重试'}).waitFor()
+  assert.equal(await first.locator('[data-kc-stage="payment_prepared"]').count(),1)
+  await second.getByText('模拟支付失败',{exact:true}).waitFor()
+  await first.getByRole('status',{exact:true}).filter({hasText:'等待订阅确认'}).waitFor()
+  assert.equal(await first.locator('[data-kc-stage="subscription_confirmed"]').count(),0)
+  await first.getByText('测试履约已完成',{exact:true}).waitFor()
+  assert.deepEqual(await first.locator('[data-kc-stage]').evaluateAll(nodes=>nodes.map(n=>n.dataset.kcStage)),stages)
+  assert.deepEqual(await first.getByRole('list',{name:'履约记录'}).locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime)),history.map(e=>e.at))
+  assert.equal(await first.locator('[data-kc-stage="payment_failed"]').count(),0)
+  assert.equal(await second.locator('[data-kc-stage="payment_succeeded"]').count(),0)
+  assert.deepEqual(writes,[])
+  const terminalReads = [...reads]
+  await page.evaluate(()=>{ document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online')) })
+  await page.waitForTimeout(3300)
+  assert.deepEqual(reads,terminalReads)
+  assert.equal(await page.evaluate(()=>performance.getEntriesByType('navigation')[0].type),'navigate')
+})
+
 test('the redemption center locates a purchased code and opens its receipt without exposing the code in the URL', async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROME_PATH})
   try {
@@ -133,8 +187,8 @@ test('delivered codes show the authorized customer the current state and next ac
         transientError = true
         const refresh = page.getByRole('button',{name:'刷新进度',exact:true})
         await refresh.click()
-        await page.getByText('暂时无法确认兑换状态，请重新查询。',{exact:true}).waitFor()
-        assert.equal(await page.getByRole('button',{name:'核对充值账号',exact:true}).count(),0)
+        await page.getByText('暂时无法确认兑换状态，正在自动重试。',{exact:true}).waitFor()
+        assert.equal(await page.locator('[data-kc-status="awaiting_authorization"]').count(),1)
         status = 'authorization_expired'
         await refresh.click()
         await page.getByRole('button',{name:'重新核对充值账号',exact:true}).waitFor()

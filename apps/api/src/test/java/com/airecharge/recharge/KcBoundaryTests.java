@@ -67,6 +67,16 @@ class KcBoundaryTests {
 
             String time = "2026-12-10T03:00:00.000Z";
             String subscription = "SIM-SUB-ABCDEF0123456789";
+            var prepared = Map.of("stage","payment_prepared","at",time);
+            receipt.set(Map.of("clientOrder",unit.toString(),"status","pending","fulfillmentMode","test","progress",List.of(
+                    Map.of("stage","payment_prepared","at",time,"internalReference","private"),
+                    prepared, Map.of("stage","payment_succeeded","at","bad-date"),
+                    Map.of("stage","subscription_confirmed","at",time), Map.of("stage","internal_detail","at",time))));
+            assertEquals(mapper.valueToTree(Map.of("status","pending","fulfillmentMode","test","progress",List.of(prepared))),
+                    mapper.valueToTree(client.receipt(unit)));
+            receipt.set(Map.of("clientOrder",unit.toString(),"status","failed","progress",List.of(
+                    Map.of("stage","payment_succeeded","at",time),Map.of("stage","payment_failed","at",time))));
+            assertEquals(mapper.valueToTree(Map.of("status","failed")),mapper.valueToTree(client.receipt(unit)));
             receipt.set(Map.of("clientOrder",unit.toString(),"status","fulfilled","finishedAt",time,
                     "fulfillmentMode","test","testSubscriptionOrder",subscription,"privateEvidence","should not leave the server"));
             var expected = Map.of("status","fulfilled","finishedAt",time,"fulfillmentMode","test","testSubscriptionOrder",subscription);
@@ -173,7 +183,7 @@ class KcBoundaryTests {
             assertThrows(BusinessException.class,()->controller.result(orderId,input));
             request.removeHeader("X-Session-Token");
             request.addHeader("X-Session-Token","local-visitor");
-            var current = new KcClient.RedemptionResult("pending",null,null,null);
+            var current = new KcClient.RedemptionResult("pending",null,null,null,null);
             when(client.receipt(key.getId())).thenReturn(current);
             assertEquals(current,controller.result(orderId,input).getData());
             request.addHeader("X-Order-Receipt","wrong-receipt");

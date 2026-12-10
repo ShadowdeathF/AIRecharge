@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ArrowRight, Check, CheckCircle2, CircleAlert, Clock3, Copy, RefreshCw, Ticket, UserRoundCheck } from "lucide-react"
 import { useLocale, useSiteConfig } from "@/lib/context"
 import { request } from "@/services/api"
-import { KcAuthorizationDialog } from "./kc-authorization-dialog"
+import { KcAuthorizationPanel } from "./kc-authorization-panel"
 
 const stages = {
   not_started: ["待兑换", "Ready to redeem"],
@@ -48,6 +48,9 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
   const [reveal, setReveal] = useState(false)
   const [partner, setPartner] = useState<URL | null>(null)
   const active = useRef<AbortController | null>(null)
+  const orderCard = useRef<HTMLElement>(null)
+  const openButton = useRef<HTMLButtonElement>(null)
+  const restoreButton = useRef(false)
   const path = guest ? `/orders/${encodeURIComponent(orderId)}/kc` : `/user/kc/orders/${encodeURIComponent(orderId)}`
 
   const run = useCallback(async (authorize = false) => {
@@ -89,9 +92,20 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
   }, [path, code, zh])
 
   const closeAuthorization = useCallback(() => {
+    const card = orderCard.current
+    if (card && (card.contains(document.activeElement) || document.activeElement === document.body)) {
+      restoreButton.current = true
+      card.focus({ preventScroll: true })
+    }
     setPartner(null)
     void run()
   }, [run])
+
+  useEffect(() => {
+    if (!restoreButton.current || partner || busy) return
+    restoreButton.current = false
+    if (document.activeElement === orderCard.current) openButton.current?.focus({ preventScroll: true })
+  }, [partner, busy])
 
   useEffect(() => {
     void run()
@@ -138,8 +152,7 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
   const support = config?.contact_email ? "mailto:" + config.contact_email :
     config?.contact_telegram?.startsWith("https://") ? config.contact_telegram : undefined
   return (
-    <section aria-label={unit} data-kc-status={status || "loading"} className="min-w-0 overflow-hidden rounded-2xl border border-border bg-background">
-      {partner && <KcAuthorizationDialog provider={partner} zh={zh} close={closeAuthorization}/>}
+    <section ref={orderCard} tabIndex={-1} aria-label={unit} data-kc-status={status || "loading"} className="min-w-0 overflow-hidden rounded-2xl border border-border bg-background">
       <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/35 px-4 py-2.5 text-xs text-muted-foreground sm:px-6">
         <span className="inline-flex items-center gap-2 font-medium text-foreground"><Ticket size={16} aria-hidden="true"/>{total > 1 ? unit : (zh ? "KC 兑换卡" : "KC redemption code")}</span>
         <div className="flex min-w-0 items-center gap-2">
@@ -163,26 +176,28 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
             </li>
           })}
         </ol>
-        <div className="flex items-center gap-2.5">
-          <Icon size={23} aria-hidden="true" className={completed ? "text-emerald-600 dark:text-emerald-400" : attention ? "text-amber-700 dark:text-amber-400" : "text-primary"}/>
-          <h4 role="status" className="text-xl font-semibold tracking-tight">{step}</h4>
-        </div>
-        {description && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{description}</p>}
-        {finishedAt && <p className="mt-2 text-xs text-muted-foreground">{zh ? "完成时间" : "Completed"} <time dateTime={finishedAt}>{new Date(finishedAt).toLocaleString(zh ? "zh-CN" : "en-US")}</time></p>}
-        {result?.testSubscriptionOrder && <dl className="mt-2 flex flex-wrap items-baseline gap-x-2 text-xs">
-          <dt className="text-muted-foreground">{zh ? "测试上游单号" : "Test provider order"}</dt>
-          <dd className="break-all font-mono">{result.testSubscriptionOrder}</dd>
-        </dl>}
-        {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
-        <div className="mt-4 flex flex-wrap items-center gap-2 empty:hidden">
-          {needsAccount && <button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => void run(true)}
-            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50 sm:w-auto">
-            {attention ? (zh ? "重新授权充值账号" : "Authorize again") : (zh ? "授权充值账号" : "Authorize account")}<ArrowRight size={15} aria-hidden="true" />
-          </button>}
-          {status === "failed" && (support ? <a className="rounded-lg border px-3 py-2 text-sm font-medium" href={support} rel="noreferrer">{zh ? "联系商家" : "Contact seller"}</a>
-            : onCopy && <button type="button" className="rounded-lg border px-3 py-2 text-sm font-medium" onClick={()=>onCopy(orderId)}>{zh ? "复制订单号" : "Copy order number"}</button>)}
-          {!completed && (status || error) && <button type="button" onClick={() => void run()} disabled={busy} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground hover:bg-muted disabled:opacity-50"><RefreshCw size={14} aria-hidden="true" />{zh ? "刷新进度" : "Refresh status"}</button>}
-        </div>
+        {partner ? <KcAuthorizationPanel provider={partner} zh={zh} close={closeAuthorization}/> : <>
+          <div className="flex items-center gap-2.5">
+            <Icon size={23} aria-hidden="true" className={completed ? "text-emerald-600 dark:text-emerald-400" : attention ? "text-amber-700 dark:text-amber-400" : "text-primary"}/>
+            <h4 role="status" className="text-xl font-semibold tracking-tight">{step}</h4>
+          </div>
+          {description && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{description}</p>}
+          {finishedAt && <p className="mt-2 text-xs text-muted-foreground">{zh ? "完成时间" : "Completed"} <time dateTime={finishedAt}>{new Date(finishedAt).toLocaleString(zh ? "zh-CN" : "en-US")}</time></p>}
+          {result?.testSubscriptionOrder && <dl className="mt-2 flex flex-wrap items-baseline gap-x-2 text-xs">
+            <dt className="text-muted-foreground">{zh ? "测试上游单号" : "Test provider order"}</dt>
+            <dd className="break-all font-mono">{result.testSubscriptionOrder}</dd>
+          </dl>}
+          {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+          <div className="mt-4 flex flex-wrap items-center gap-2 empty:hidden">
+            {needsAccount && <button ref={openButton} type="button" disabled={busy} onClick={() => void run(true)}
+              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50 sm:w-auto">
+              {attention ? (zh ? "重新核对充值账号" : "Review account again") : (zh ? "核对充值账号" : "Review recipient")}<ArrowRight size={15} aria-hidden="true" />
+            </button>}
+            {status === "failed" && (support ? <a className="rounded-lg border px-3 py-2 text-sm font-medium" href={support} rel="noreferrer">{zh ? "联系商家" : "Contact seller"}</a>
+              : onCopy && <button type="button" className="rounded-lg border px-3 py-2 text-sm font-medium" onClick={()=>onCopy(orderId)}>{zh ? "复制订单号" : "Copy order number"}</button>)}
+            {!completed && (status || error) && <button type="button" onClick={() => void run()} disabled={busy} className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground hover:bg-muted disabled:opacity-50"><RefreshCw size={14} aria-hidden="true" />{zh ? "刷新进度" : "Refresh status"}</button>}
+          </div>
+        </>}
       </div>
     </section>
   )

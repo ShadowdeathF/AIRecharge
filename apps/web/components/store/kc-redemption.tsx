@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ArrowRight, CheckCircle2, CircleAlert, Clock3, Copy, RefreshCw, Ticket } from "lucide-react"
 import { useLocale, useSiteConfig } from "@/lib/context"
 import { request } from "@/services/api"
+import { KcAuthorizationDialog } from "./kc-authorization-dialog"
 
 const stages = {
   not_started: ["待兑换", "Ready to redeem"],
@@ -34,6 +35,7 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [reveal, setReveal] = useState(false)
+  const [partner, setPartner] = useState<URL | null>(null)
   const active = useRef<AbortController | null>(null)
   const path = guest ? `/orders/${encodeURIComponent(orderId)}/kc` : `/user/kc/orders/${encodeURIComponent(orderId)}`
 
@@ -55,9 +57,10 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
         method: "POST", body: JSON.stringify({ code }), cache: "no-store", redirect: "error", referrerPolicy: "no-referrer", signal: controller.signal,
       })
       const url = new URL(data.authorizationUrl)
-      if (!(url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1")) ||
+      const local = url.protocol === "http:" && url.hostname === "127.0.0.1" && location.hostname === "127.0.0.1"
+      if (!(url.protocol === "https:" || local) ||
           url.username || url.password || url.search || !/^#[A-Za-z0-9_-]{43}$/.test(url.hash)) throw new Error()
-      if (!controller.signal.aborted) window.location.assign(url.href)
+      if (!controller.signal.aborted) setPartner(url)
     } catch (err) {
       if (!controller.signal.aborted) {
         const fallback = openingPartner
@@ -70,6 +73,11 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
       if (active.current === controller) { active.current = null; setBusy(false) }
     }
   }, [path, code, zh])
+
+  const closeAuthorization = useCallback(() => {
+    setPartner(null)
+    void run()
+  }, [run])
 
   useEffect(() => {
     void run()
@@ -103,6 +111,7 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
     config?.contact_telegram?.startsWith("https://") ? config.contact_telegram : undefined
   return (
     <section aria-label={unit} className="overflow-hidden rounded-xl border border-border bg-background">
+      {partner && <KcAuthorizationDialog provider={partner} zh={zh} close={closeAuthorization}/>}
       <div className="flex items-start gap-3 p-4 sm:p-5">
         <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${completed ? "bg-emerald-100 text-emerald-800" : attention ? "bg-amber-100 text-amber-900" : "bg-accent text-primary"}`}><Icon aria-hidden="true" size={18} /></span>
         <div className="min-w-0 flex-1">

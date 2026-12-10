@@ -38,6 +38,12 @@ public class KcOrderController {
         return ApiResponse.success(Map.of("status", kc.result(card.getId())));
     }
 
+    @PostMapping("/authorization")
+    public ApiResponse<?> authorization(@PathVariable UUID orderId, @Valid @RequestBody Code input) {
+        CardKey card = ownedDelivery(orderId, input.code());
+        return ApiResponse.success(Map.of("authorizationUrl", kc.authorization(card.getId())));
+    }
+
     private CardKey ownedDelivery(UUID orderId, String code) {
         UUID user = RequestContext.getUserId();
         if (user == null || orders.findById(orderId).filter(o -> user.equals(o.getUserId())

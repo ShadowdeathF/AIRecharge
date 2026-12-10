@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useLocale } from "@/lib/context"
 import { request } from "@/services/api"
 
@@ -21,6 +21,40 @@ export function KcRedemption({ orderId, code }: { orderId: string; code: string 
   const [status, setStatus] = useState<Status | null>(null)
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false)
+  const [authorizationError, setAuthorizationError] = useState("")
+
+  useEffect(() => {
+    let active = true
+    async function refresh() {
+      try {
+        const data = await request<{ status: Status }>(`/user/kc/orders/${encodeURIComponent(orderId)}/result`,
+          { method: "POST", body: JSON.stringify({ code }), cache: "no-store", redirect: "error" })
+        if (active && typeof data.status === "string" && Object.hasOwn(labels, data.status)) setStatus(data.status)
+      } catch { /* The customer can retry using the status button. */ }
+    }
+    // A hosted partner returns to the order via browser history. Also handle the back-forward cache.
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined
+    if (navigation?.type === "back_forward") void refresh()
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) void refresh() }
+    window.addEventListener("pageshow", onShow)
+    return () => { active = false; window.removeEventListener("pageshow", onShow) }
+  }, [orderId, code])
+
+  async function authorize() {
+    if (busy) return
+    setBusy(true)
+    setAuthorizationError("")
+    try {
+      const data = await request<{ authorizationUrl: string }>(`/user/kc/orders/${encodeURIComponent(orderId)}/authorization`,
+        { method: "POST", body: JSON.stringify({ code }), cache: "no-store", redirect: "error" })
+      const url = new URL(data.authorizationUrl)
+      if (!(url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1")) ||
+          url.username || url.password || !/^#[A-Za-z0-9_-]{43}$/.test(url.hash)) throw new Error("Invalid authorization URL")
+      window.location.assign(url.href)
+    } catch (err) {
+      setAuthorizationError(err instanceof Error ? err.message : (zh ? "授权入口暂不可用，请重试。" : "Authorization is unavailable. Try again."))
+    } finally { setBusy(false) }
+  }
 
   async function submit(action: "result" | "redeem") {
     if (busy) return
@@ -55,6 +89,14 @@ export function KcRedemption({ orderId, code }: { orderId: string; code: string 
           {zh ? "申请兑换" : "Request redemption"}
         </button>
       )}
+      {(status === "awaiting_authorization" || status === "authorization_expired" || status === "authorization_rejected") && (
+        <button type="button" disabled={busy} onClick={authorize}
+          className="rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50">
+          {status === "awaiting_authorization" ? (zh ? "授权充值账号" : "Authorize account") : (zh ? "重新授权充值账号" : "Authorize account again")}
+        </button>
+      )}
+      {authorizationError && <span role="alert" className="text-destructive">{authorizationError}</span>}
+      {status === "fulfilled" && <span className="text-muted-foreground">{zh ? "请重新登录目标账号以刷新登录会话，再核对订阅套餐和到期时间。" : "Sign in to the target account again, then check the subscription and expiry date."}</span>}
       {status !== "fulfilled" && (
         <button type="button" disabled={busy} onClick={() => submit("result")}
           className="rounded-md border border-border px-3 py-2 font-medium text-foreground hover:bg-accent disabled:opacity-50">

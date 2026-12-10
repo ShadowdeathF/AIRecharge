@@ -73,6 +73,17 @@ public class KcClient {
         return data == null ? "not_started" : status(data, unit);
     }
 
+    public String authorization(UUID unit) {
+        JsonNode data = call("/v1/redemptions/authorization", Map.of("clientOrder", unit.toString()));
+        status(data, unit);
+        URI url = URI.create(data.path("authorizationUrl").asText());
+        boolean local = "http".equals(url.getScheme()) && "127.0.0.1".equals(url.getHost());
+        if ((!local && !"https".equals(url.getScheme())) || url.getHost() == null || url.getUserInfo() != null
+                || url.getQuery() != null || url.getFragment() == null || !url.getFragment().matches("[A-Za-z0-9_-]{43}"))
+            throw bad("履约方授权地址无效");
+        return url.toASCIIString();
+    }
+
     private String status(JsonNode data, UUID unit) {
         String state=data.path("status").asText();
         if (!unit.toString().equals(data.path("clientOrder").asText()) || !REDEMPTION_STATES.contains(state))
@@ -99,6 +110,8 @@ public class KcClient {
                     .header("X-KC-Signature",b64.encodeToString(signer.sign())).POST(HttpRequest.BodyPublishers.ofByteArray(raw)).build();
             var response = sendBounded(http, request);
             JsonNode data = json.readTree(response.body());
+            if (response.statusCode() == 503 && data != null && "authorization_unavailable".equals(data.path("error").asText()))
+                throw bad("履约方尚未配置账号授权入口，请稍后重试");
             if (response.statusCode() == 404 && path.equals("/v1/redemptions/result") && data != null
                     && "not_found".equals(data.path("error").asText())) return null;
             if (response.statusCode() != 200) throw bad("KC 请求未确认，请保留原订单查询");

@@ -16,7 +16,7 @@ const stages = {
   failed: ["兑换失败", "Redemption failed"],
 } as const
 type Status = keyof typeof stages
-type RedemptionResult = { status: Status; fulfillmentMode?: "test"; finishedAt?: string }
+type RedemptionResult = { status: Status; fulfillmentMode?: "test"; finishedAt?: string; testSubscriptionOrder?: string }
 
 async function readStatus(path: string, code: string, action: "result" | "redeem", signal?: AbortSignal) {
   const data = await request<RedemptionResult>(`${path}/${action}`, {
@@ -24,8 +24,12 @@ async function readStatus(path: string, code: string, action: "result" | "redeem
   })
   if (typeof data?.status !== "string" || !Object.hasOwn(stages, data.status)) throw new Error("Invalid redemption status")
   const result: RedemptionResult = { status: data.status }
-  if (action === "result") {
-    if (data.fulfillmentMode === "test") result.fulfillmentMode = "test"
+  if (action === "result" && (data.status === "fulfilled" || data.status === "failed")) {
+    if (data.fulfillmentMode === "test") {
+      result.fulfillmentMode = "test"
+      const order = data.testSubscriptionOrder
+      if (typeof order === "string" && order.length === 24 && /^SIM-SUB-[A-F0-9]{16}$/.test(order)) result.testSubscriptionOrder = order
+    }
     if (typeof data.finishedAt === "string" && Number.isFinite(Date.parse(data.finishedAt))) result.finishedAt = data.finishedAt
   }
   return result
@@ -165,9 +169,13 @@ export function KcRedemption({ orderId, code, guest=false, number=1, total=1, on
         </div>
         {description && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{description}</p>}
         {finishedAt && <p className="mt-2 text-xs text-muted-foreground">{zh ? "完成时间" : "Completed"} <time dateTime={finishedAt}>{new Date(finishedAt).toLocaleString(zh ? "zh-CN" : "en-US")}</time></p>}
+        {result?.testSubscriptionOrder && <dl className="mt-2 flex flex-wrap items-baseline gap-x-2 text-xs">
+          <dt className="text-muted-foreground">{zh ? "测试上游单号" : "Test provider order"}</dt>
+          <dd className="break-all font-mono">{result.testSubscriptionOrder}</dd>
+        </dl>}
         {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
         <div className="mt-4 flex flex-wrap items-center gap-2 empty:hidden">
-          {needsAccount && <button type="button" disabled={busy} onClick={() => void run(true)}
+          {needsAccount && <button type="button" aria-haspopup="dialog" disabled={busy} onClick={() => void run(true)}
             className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50 sm:w-auto">
             {attention ? (zh ? "重新授权充值账号" : "Authorize again") : (zh ? "授权充值账号" : "Authorize account")}<ArrowRight size={15} aria-hidden="true" />
           </button>}

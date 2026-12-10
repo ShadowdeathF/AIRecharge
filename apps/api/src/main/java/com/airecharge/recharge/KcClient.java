@@ -74,7 +74,8 @@ public class KcClient {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record RedemptionResult(String status,
             @JsonProperty("finishedAt") String finishedAt,
-            @JsonProperty("fulfillmentMode") String fulfillmentMode) {}
+            @JsonProperty("fulfillmentMode") String fulfillmentMode,
+            @JsonProperty("testSubscriptionOrder") String testSubscriptionOrder) {}
 
     public String result(UUID unit) {
         return receipt(unit).status();
@@ -83,9 +84,13 @@ public class KcClient {
     public RedemptionResult receipt(UUID unit) {
         JsonNode data = call("/v1/redemptions/result", Map.of("clientOrder", unit.toString()));
         String state = data == null ? "not_started" : status(data, unit);
-        if (!"fulfilled".equals(state)) return new RedemptionResult(state, null, null);
+        var statusOnly = new RedemptionResult(state, null, null, null);
+        if (!"fulfilled".equals(state) && !"failed".equals(state)) return statusOnly;
         String mode = "test".equals(data.path("fulfillmentMode").textValue()) ? "test" : null;
-        return new RedemptionResult(state, utcTimestamp(data.path("finishedAt").textValue()), mode);
+        String order = data.path("testSubscriptionOrder").textValue();
+        if (mode == null || order == null || !order.matches("SIM-SUB-[A-F0-9]{16}")) order = null;
+        if ("failed".equals(state) && order == null) return statusOnly;
+        return new RedemptionResult(state, utcTimestamp(data.path("finishedAt").textValue()), mode, order);
     }
 
     private static String utcTimestamp(String value) {

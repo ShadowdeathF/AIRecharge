@@ -173,6 +173,7 @@ test('an embedded provider finishes inside the originating order and KC supplies
     })
     let state = 'awaiting_authorization', ready = true, failStatusRead = false
     const finishedAt = '2026-12-10T08:07:06Z'
+    const testSubscriptionOrder = 'SIM-SUB-ABCDEF0123456789'
     await context.route('**/api/**', async route => {
       const req = route.request(), path = new URL(req.url()).pathname.slice(4)
       let data = {}
@@ -181,7 +182,7 @@ test('an embedded provider finishes inside the originating order and KC supplies
       if (path === '/cart') data = {items:[],total_amount:0,item_count:0}
       if (path.endsWith('/result')) {
         if (failStatusRead) return route.fulfill({status:503,json:{code:503,message:'Test connection interrupted'}})
-        data = state === 'fulfilled' ? {status:state,fulfillmentMode:'test',finishedAt} : {status:state}
+        data = state === 'fulfilled' ? {status:state,fulfillmentMode:'test',finishedAt,testSubscriptionOrder} : {status:state}
       }
       if (path.endsWith('/authorization')) data = {authorizationUrl:provider+'/authorize#'+'T'.repeat(43)}
       await route.fulfill({json:{code:0,data}})
@@ -236,6 +237,8 @@ test('an embedded provider finishes inside the originating order and KC supplies
     state = 'fulfilled'
     await page.getByText('测试履约已完成',{exact:true}).waitFor({timeout:16000})
     assert.equal(await page.locator('[data-kc-status="fulfilled"] time').getAttribute('datetime'),finishedAt)
+    await page.getByText('测试上游单号',{exact:true}).waitFor()
+    assert.equal(await page.locator('[data-kc-status="fulfilled"] dd').innerText(),testSubscriptionOrder)
     assert.equal(await page.getByText('履约方已确认',{exact:true}).count(),0)
     assert.equal(await tracker.locator('[aria-current="step"]').count(),0)
     await context.close()

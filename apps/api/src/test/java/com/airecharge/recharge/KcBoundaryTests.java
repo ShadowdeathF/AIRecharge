@@ -66,10 +66,23 @@ class KcBoundaryTests {
             assertEquals(3,verified.get());
 
             String time = "2026-12-10T03:00:00.000Z";
+            String subscription = "SIM-SUB-ABCDEF0123456789";
             receipt.set(Map.of("clientOrder",unit.toString(),"status","fulfilled","finishedAt",time,
-                    "fulfillmentMode","test","privateEvidence","should not leave the server"));
-            var expected = Map.of("status","fulfilled","finishedAt",time,"fulfillmentMode","test");
+                    "fulfillmentMode","test","testSubscriptionOrder",subscription,"privateEvidence","should not leave the server"));
+            var expected = Map.of("status","fulfilled","finishedAt",time,"fulfillmentMode","test","testSubscriptionOrder",subscription);
             assertEquals(mapper.valueToTree(expected),mapper.valueToTree(client.receipt(unit)));
+            receipt.set(Map.of("clientOrder",unit.toString(),"status","failed","finishedAt",time,
+                    "fulfillmentMode","test","testSubscriptionOrder",subscription));
+            assertEquals(mapper.valueToTree(Map.of("status","failed","finishedAt",time,"fulfillmentMode","test","testSubscriptionOrder",subscription)),
+                    mapper.valueToTree(client.receipt(unit)));
+            for (var invalid : List.of("live-order-id",subscription+"\n",42)) {
+                receipt.set(Map.of("clientOrder",unit.toString(),"status","fulfilled","fulfillmentMode","test","testSubscriptionOrder",invalid));
+                assertNull(client.receipt(unit).testSubscriptionOrder());
+            }
+            receipt.set(Map.of("clientOrder",unit.toString(),"status","fulfilled","testSubscriptionOrder",subscription));
+            assertNull(client.receipt(unit).testSubscriptionOrder());
+            receipt.set(Map.of("clientOrder",unit.toString(),"status","pending","fulfillmentMode","test","testSubscriptionOrder",subscription));
+            assertEquals(mapper.valueToTree(Map.of("status","pending")),mapper.valueToTree(client.receipt(unit)));
             for (var other : List.of("pending","failed","authorization_expired")) {
                 receipt.set(Map.of("clientOrder",unit.toString(),"status",other,"finishedAt",time,"fulfillmentMode","test"));
                 assertEquals(mapper.valueToTree(Map.of("status",other)), mapper.valueToTree(client.receipt(unit)));
@@ -160,7 +173,7 @@ class KcBoundaryTests {
             assertThrows(BusinessException.class,()->controller.result(orderId,input));
             request.removeHeader("X-Session-Token");
             request.addHeader("X-Session-Token","local-visitor");
-            var current = new KcClient.RedemptionResult("pending",null,null);
+            var current = new KcClient.RedemptionResult("pending",null,null,null);
             when(client.receipt(key.getId())).thenReturn(current);
             assertEquals(current,controller.result(orderId,input).getData());
             request.addHeader("X-Order-Receipt","wrong-receipt");

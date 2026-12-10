@@ -12,6 +12,7 @@ import com.airecharge.repository.OrderItemRepository;
 import com.airecharge.repository.ProductRepository;
 import com.airecharge.repository.ProductSpecRepository;
 import com.airecharge.repository.WholesaleRuleRepository;
+import com.airecharge.recharge.FulfillmentCatalog;
 import com.airecharge.service.ProductService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -27,7 +28,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class ProductServiceImpl implements ProductService {
 
-    private final com.airecharge.recharge.FulfillmentCatalog fulfillment;
+    private final FulfillmentCatalog fulfillment;
     private final ProductRepository productRepository;
     private final ProductSpecRepository productSpecRepository;
     private final WholesaleRuleRepository wholesaleRuleRepository;
@@ -278,6 +279,10 @@ public class ProductServiceImpl implements ProductService {
     }
 
     private Map<String, Object> toProductCard(Product p) {
+        return toProductCard(p, false);
+    }
+
+    private Map<String, Object> toProductCard(Product p, boolean includeSpecs) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", p.getId());
         map.put("title", p.getTitle());
@@ -288,21 +293,33 @@ public class ProductServiceImpl implements ProductService {
         map.put("category_id", p.getCategoryId());
         List<ProductSpec> specs = productSpecRepository.findByProductIdAndIsDeletedOrderBySortOrderAsc(p.getId(), 0);
         boolean hasSpecs = p.isSpecEnabled() && !specs.isEmpty();
-        long stockAvailable;
-        if (hasSpecs) {
-            // 多规格模式：按各规格分别统计可用库存求和（精确隔离，不含默认库存池和已删除规格的卡密）
-            stockAvailable = specs.stream()
-                    .mapToLong(s -> fulfillment.available(p, s.getId()))
-                    .sum();
-        } else {
-            // 无规格模式：仅统计 spec_id=null 的卡密
-            stockAvailable = fulfillment.available(p,null);
+        List<FulfillmentCatalog.PurchaseAvailability> choices = new ArrayList<>();
+        List<Map<String, Object>> specDetails = new ArrayList<>();
+        long stockAvailable = 0;
+        boolean purchasable = false;
+        for (ProductSpec spec : specs) {
+            if (!hasSpecs && !includeSpecs) break;
+            var cfg = FulfillmentCatalog.resolve(p, spec);
+            var availability = fulfillment.purchaseAvailability(cfg);
+            long stock = fulfillment.available(p, spec.getId(), cfg);
+            if (hasSpecs) {
+                choices.add(availability);
+                stockAvailable += stock;
+                purchasable |= stock > 0 && availability.available();
+            }
+            if (includeSpecs) specDetails.add(toSpecMap(spec, cfg, availability, stock));
         }
+        var base = FulfillmentCatalog.resolve(p, (ProductSpec)null);
+        if (!hasSpecs) stockAvailable = fulfillment.available(p, null, base);
+        var availability = hasSpecs ? FulfillmentCatalog.combinedAvailability(choices) : fulfillment.purchaseAvailability(base);
+        map.put("purchase_availability", availability);
+        map.put("has_purchasable_option", hasSpecs ? purchasable : stockAvailable > 0 && availability.available());
+        if (includeSpecs) map.put("specs", specDetails);
         map.put("stock_available", stockAvailable);
         map.put("has_specs", hasSpecs);
         map.put("delivery_type", p.getDeliveryType());
         putFulfillment(map, p);
-        map.put("fulfillment_mode", com.airecharge.recharge.FulfillmentCatalog.resolve(p,(ProductSpec)null).mode());
+        map.put("fulfillment_mode", base.mode());
         map.put("sales_count", orderItemRepository.sumQuantityByProductId(p.getId()));
         map.put("initial_sales", p.getInitialSales());
         map.put("created_at", p.getCreatedAt());
@@ -310,10 +327,8 @@ public class ProductServiceImpl implements ProductService {
     }
 
     private Map<String, Object> toProductDetail(Product p) {
-        Map<String, Object> map = new LinkedHashMap<>(toProductCard(p));
+        Map<String, Object> map = toProductCard(p, true);
         map.put("detail_md", p.getDetailMd());
-        List<ProductSpec> specs = productSpecRepository.findByProductIdAndIsDeletedOrderBySortOrderAsc(p.getId(), 0);
-        map.put("specs", specs.stream().map(this::toSpecMap).toList());
         map.put("spec_enabled", p.isSpecEnabled());
         map.put("wholesale_enabled", p.isWholesaleEnabled());
         map.put("wholesale_rules", wholesaleRuleRepository.findByProductIdOrderByMinQuantityAsc(p.getId()).stream()
@@ -335,14 +350,21 @@ public class ProductServiceImpl implements ProductService {
     }
 
     private Map<String, Object> toSpecMap(ProductSpec s) {
+        var product = productRepository.findById(s.getProductId()).orElseThrow();
+        var cfg = FulfillmentCatalog.resolve(product, s);
+        return toSpecMap(s, cfg, fulfillment.purchaseAvailability(cfg), fulfillment.available(product, s.getId(), cfg));
+    }
+
+    private Map<String, Object> toSpecMap(ProductSpec s, FulfillmentCatalog.Config config,
+            FulfillmentCatalog.PurchaseAvailability availability, long stock) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", s.getId());
         map.put("name", s.getName());
         map.put("price", s.getPrice());
-        Product product = productRepository.findById(s.getProductId()).orElseThrow();
         putFulfillment(map, s);
-        map.put("effective_fulfillment_mode", com.airecharge.recharge.FulfillmentCatalog.resolve(product,s).mode());
-        map.put("stock_available", fulfillment.available(product,s.getId()));
+        map.put("effective_fulfillment_mode", config.mode());
+        map.put("purchase_availability", availability);
+        map.put("stock_available", stock);
         // 有效卡密数量（AVAILABLE/SOLD/LOCKED），用于前端判断删除规格时是否需要确认
         map.put("card_key_count", cardKeyRepository.countByProductIdAndSpecIdExcludingStatus(
                 s.getProductId(), s.getId(), CardKeyStatus.INVALID));

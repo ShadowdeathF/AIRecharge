@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import Link from "next/link"
 import { Search, Copy, Download, FileText, CheckCircle2, X, Clock, HelpCircle, ExternalLink } from "lucide-react"
 import { toast } from "sonner"
@@ -22,8 +22,9 @@ interface RecentQuery {
 }
 
 export default function OrderQueryPage() {
-  const { t } = useLocale()
-  const { user } = useAuth()
+  const { t, locale } = useLocale()
+  const zh = locale === "zh"
+  const { user, authLoaded } = useAuth()
   const { config } = useSiteConfig()
   const [queryValue, setQueryValue] = useState("")
   const [orders, setOrders] = useState<OrderBrief[]>([])
@@ -33,6 +34,8 @@ export default function OrderQueryPage() {
   const [recentQueries, setRecentQueries] = useState<RecentQuery[]>([])
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const initRef = useRef(false)
+  const queryVersion = useRef(0)
+  const [queryError, setQueryError] = useState("")
 
   // Load recent queries + handle URL params on mount
   useEffect(() => {
@@ -57,11 +60,14 @@ export default function OrderQueryPage() {
 
   // Core search logic: query → deliver for DELIVERED orders
   const doSearch = useCallback(async (searchValue: string, currentRecent?: RecentQuery[]) => {
+    const version = ++queryVersion.current
+    setQueryError("")
     const trimmed = searchValue.trim()
     if (!trimmed) {
       setSearched(true)
       setOrders([])
       setDeliverResults([])
+      setIsSearching(false)
       return
     }
 
@@ -77,6 +83,8 @@ export default function OrderQueryPage() {
         : { order_ids: [trimmed] }
 
       const found = await orderApi.query(queryParams)
+      if (version !== queryVersion.current) return
+      setOrders(found)
 
       // Auto-deliver: PAID 触发发货分配卡密，DELIVERED 幂等返回已分配卡密
       let finalOrders = found
@@ -84,6 +92,7 @@ export default function OrderQueryPage() {
       const deliverableIds = found.filter(o => o.order_type !== "WALLET_RECHARGE" && (o.status === "PAID" || o.status === "DELIVERED")).map(o => o.id)
       if (deliverableIds.length > 0) {
         finalDeliver = await orderApi.deliver({ order_ids: deliverableIds })
+        if (version !== queryVersion.current) return
         // deliver 可能将 PAID 变为 DELIVERED，同步更新状态
         const statusMap = new Map(finalDeliver.map(d => [d.order_id, d.status]))
         finalOrders = found.map(o => {
@@ -108,10 +117,12 @@ export default function OrderQueryPage() {
       }
 
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "查询失败")
+      if (version === queryVersion.current) setQueryError(err instanceof Error ? err.message : "查询失败")
     } finally {
-      setSearched(true)
-      setIsSearching(false)
+      if (version === queryVersion.current) {
+        setSearched(true)
+        setIsSearching(false)
+      }
     }
   }, [])
 
@@ -190,10 +201,10 @@ export default function OrderQueryPage() {
   }
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
       {/* Header */}
       <div>
-        <h1 className="text-xl font-bold text-foreground">{t("order.query")}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight text-foreground">{t("order.query")}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("order.queryDesc")}</p>
       </div>
 
@@ -204,6 +215,7 @@ export default function OrderQueryPage() {
           <div className="relative flex-1">
             <input
               type="text"
+              aria-label={t("order.queryPlaceholder")}
               placeholder={t("order.queryPlaceholder")}
               value={queryValue}
               onChange={(e) => setQueryValue(e.target.value)}
@@ -214,11 +226,15 @@ export default function OrderQueryPage() {
               <button
                 type="button"
                 onClick={() => {
+                  queryVersion.current++
+                  setIsSearching(false)
+                  setQueryError("")
                   setQueryValue("")
                   setOrders([])
                   setDeliverResults([])
                   setSearched(false)
                 }}
+                aria-label={zh ? "清空查询" : "Clear search"}
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
               >
                 <X className="h-4 w-4" />
@@ -245,7 +261,10 @@ export default function OrderQueryPage() {
         </div>
       )}
 
-      {searched && !isSearching && orders.length === 0 && (
+      {queryError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+        <span>{queryError}</span><button className="font-medium underline" type="button" onClick={() => handleSearch()}>{zh ? "重新查询" : "Try again"}</button>
+      </div>}
+      {searched && !isSearching && !queryError && orders.length === 0 && (
         <div className="flex flex-col items-center justify-center py-12">
           <FileText className="mb-3 h-10 w-10 text-muted-foreground/30" />
           <p className="text-sm text-muted-foreground">{t("order.noResult")}</p>
@@ -254,10 +273,12 @@ export default function OrderQueryPage() {
 
       {orders.map((order) => {
         const deliver = getDeliverForOrder(order.id)
+        const paid = order.status === "PAID" || order.status === "DELIVERED"
+        const issued = Boolean(deliver?.groups.some(group => group.card_keys.length))
         return (
-          <div key={order.id} className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5">
+          <article key={order.id} className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 sm:p-6">
             {/* Order Header */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-sm text-muted-foreground">{t("payment.orderNo")}</p>
                 <span className="flex items-center gap-1">
@@ -270,6 +291,7 @@ export default function OrderQueryPage() {
                   </span>
                   <button
                     type="button"
+                    aria-label={zh ? "复制订单号" : "Copy order number"}
                     onClick={() => copyToClipboard(order.id)}
                     className="text-muted-foreground transition-colors hover:text-foreground"
                   >
@@ -277,13 +299,19 @@ export default function OrderQueryPage() {
                   </button>
                 </span>
               </div>
-              <OrderStatusBadge status={order.status} />
+              <div className="flex flex-wrap items-center gap-2">
+                {paid && <span className="inline-flex items-center gap-1 text-sm font-medium text-foreground"><CheckCircle2 size={15} className="text-emerald-600"/>{zh ? "已付款" : "Paid"}</span>}
+                {issued ? <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium">{zh ? "卡密已发放" : "Codes issued"}</span> :
+                  order.status !== "PAID" && <OrderStatusBadge status={order.status} />}
+              </div>
             </div>
 
             <hr className="border-border" />
 
             {/* Order Summary */}
-            <div className="flex flex-col gap-1 text-sm">
+            <details open={!issued} className="text-sm">
+              <summary className="cursor-pointer font-medium">{zh ? "交易明细" : "Payment details"} <span className="ml-2 tabular-nums">¥{order.actual_amount.toFixed(2)}</span></summary>
+              <div className="mt-3 flex flex-col gap-1">
               <div className="flex justify-between">
                 <span className="text-muted-foreground">{t("order.amount")}</span>
                 <span className="font-bold text-foreground">
@@ -306,7 +334,8 @@ export default function OrderQueryPage() {
                   {new Date(order.created_at).toLocaleString()}
                 </span>
               </div>
-            </div>
+              </div>
+            </details>
 
             {/* 继续支付按钮 — PENDING */}
             {order.status === "PENDING" && order.payment_method && (
@@ -348,28 +377,26 @@ export default function OrderQueryPage() {
                     </div>
                   </div>
                   {deliver.groups.map((group, gIdx) => (
-                    <div key={gIdx} className="mb-2">
-                      <p className="mb-1 text-sm font-medium text-muted-foreground">
+                    <div key={gIdx} className="mt-4">
+                      <p className="mb-2 text-base font-semibold text-foreground">
                         {group.product_title}{group.spec_name ? ` - ${group.spec_name}` : ""}
                       </p>
-                      <div className="rounded-md bg-muted p-3" onCopy={(e) => { const t = window.getSelection()?.toString(); if (t) { e.clipboardData.setData("text/plain", stripInvisible(t)); e.preventDefault() } }}>
+                      <div className="space-y-3" onCopy={(e) => { const t = window.getSelection()?.toString(); if (t) { e.clipboardData.setData("text/plain", stripInvisible(t)); e.preventDefault() } }}>
                         {group.card_keys.map((key, kIdx) => (
-                          <Fragment key={key + kIdx}>
-                            <div className="flex items-center justify-between py-1">
+                          process.env.NEXT_PUBLIC_KC_REDEMPTION_ENABLED === "true" &&
+                              order.status === "DELIVERED" && deliver.status === "DELIVERED" &&
+                              /^KC-[A-HJ-NP-Z2-9]{26}$/.test(key)
+                            ? authLoaded && <KcRedemption key={(user?.id || "guest") + key} orderId={order.id} code={key} guest={!user} number={kIdx+1} total={group.card_keys.length} onCopy={copyToClipboard}/>
+                            : <div key={key + kIdx} className="flex items-center justify-between gap-3 rounded-lg bg-muted p-3">
                               <code className="min-w-0 break-all font-mono text-sm text-foreground">{key}</code>
                               <button
                                 onClick={() => copyToClipboard(key)}
+                                aria-label={zh ? "复制卡密" : "Copy code"}
                                 className="text-muted-foreground hover:text-foreground"
                               >
                                 <Copy className="h-3.5 w-3.5" />
                               </button>
                             </div>
-                            {process.env.NEXT_PUBLIC_KC_REDEMPTION_ENABLED === "true" && user &&
-                              order.status === "DELIVERED" && deliver.status === "DELIVERED" &&
-                              /^KC-[A-HJ-NP-Z2-9]{26}$/.test(key) && (
-                                <KcRedemption key={user.id} orderId={order.id} code={key} />
-                              )}
-                          </Fragment>
                         ))}
                       </div>
                     </div>
@@ -377,7 +404,7 @@ export default function OrderQueryPage() {
                 </div>
               </>
             )}
-          </div>
+          </article>
         )
       })}
 

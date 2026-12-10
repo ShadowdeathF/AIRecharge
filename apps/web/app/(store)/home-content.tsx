@@ -3,7 +3,8 @@ import Link from "next/link"
 import { useAccountData, type Wallet } from "@/components/store/account-data"
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { AnimatePresence, LayoutGroup, motion } from "motion/react"
-import { Search, SlidersHorizontal, ShoppingCart, CreditCard, Mail, ChevronRight, X } from "lucide-react"
+import { Search, SlidersHorizontal, Ticket, ReceiptText, ArrowRight, X } from "lucide-react"
+import styles from "./shop-home.module.css"
 import { useLocale, useSiteConfig, useSearch, type SortKey } from "@/lib/context"
 import { ProductCard } from "@/components/store/product-card"
 import { CatalogPagination } from "@/components/store/catalog-pagination"
@@ -13,13 +14,13 @@ import { useCustomerCatalog } from "@/hooks/use-customer-pricing"
 import { SelectionIndicator } from "@/components/ui/selection-indicator"
 import type { ProductCard as Product, Category } from "@/types"
 
-interface HomeContentProps { products: Product[]; categories: Category[]; siteSlogan: string; siteDescription: string }
+interface HomeContentProps { products: Product[]; categories: Category[]; siteSlogan: string; siteDescription: string; catalogFailed?: boolean }
 const mobileQuery = "(max-width: 600px)"
 const subscribeMobile = (callback: () => void) => { const query = window.matchMedia(mobileQuery); query.addEventListener("change", callback); return () => query.removeEventListener("change", callback) }
 const getMobile = () => window.matchMedia(mobileQuery).matches
 const getServerMobile = () => false
 
-export function HomeContent({ products: initialProducts, categories, siteSlogan, siteDescription }: HomeContentProps) {
+export function HomeContent({ products: initialProducts, categories, siteSlogan, siteDescription, catalogFailed }: HomeContentProps) {
   const wallet = useAccountData<Wallet>("/wallet", 30000)
   const selectionId = useId()
   const customerPrices = useCustomerCatalog(initialProducts)
@@ -36,7 +37,7 @@ export function HomeContent({ products: initialProducts, categories, siteSlogan,
   const pageSize = 3
   useEffect(() => setPage(1), [category, searchQuery, sortBy, inStockOnly, priceMin, priceMax, pageSize])
   const filtered = useMemo(() => {
-    let result = products.filter(p => (!category || p.category_id === category) && (!searchQuery.trim() || p.title.toLowerCase().includes(searchQuery.trim().toLowerCase())) && (!inStockOnly || p.stock_available > 0))
+    let result = products.filter(p => (!category || p.category_id === category) && (!searchQuery.trim() || p.title.toLowerCase().includes(searchQuery.trim().toLowerCase())) && (!inStockOnly || (p.has_purchasable_option ?? p.stock_available > 0)))
     const min = Number.parseFloat(priceMin), max = Number.parseFloat(priceMax)
     if (!Number.isNaN(min)) result = result.filter(p => p.base_price >= min)
     if (!Number.isNaN(max)) result = result.filter(p => p.base_price <= max)
@@ -60,27 +61,31 @@ export function HomeContent({ products: initialProducts, categories, siteSlogan,
   }
   const reset = () => { setCategory(null); setSearchQuery(""); setInStockOnly(false); setPriceMin(""); setPriceMax(""); setSortBy("default") }
   // The local starter's generic English copy is replaced, merchant-written copy is preserved.
-  const heading = !siteSlogan || siteSlogan === "Instant Keys, Anytime" ? (zh ? "你的下一份 AI 生产力。" : "Your next AI advantage.") : siteSlogan
-  const description = !siteDescription || siteDescription === "Automated delivery, available 24/7." ? (zh ? "精选数字商品，让每一次选择都更简单。" : "Curated digital goods. A simpler way to choose.") : siteDescription
-  const steps = [
-    { icon: ShoppingCart, title: zh ? "选择商品" : "Choose a product", detail: zh ? "找到适合你的数字商品。" : "Find the right digital product." },
-    { icon: CreditCard, title: zh ? "完成支付" : "Complete payment", detail: zh ? "确认规格，选择付款方式。" : "Choose your options and payment method." },
-    { icon: Mail, title: zh ? "查看交付" : "View your delivery", detail: zh ? "在订单页查看卡密与交付状态。" : "View keys and delivery status in your order." },
-  ]
+  const heading = !siteSlogan || siteSlogan === "Instant Keys, Anytime" ? (zh ? "订阅与兑换" : "Subscriptions and redemption") : siteSlogan
+  const description = !siteDescription || siteDescription === "Automated delivery, available 24/7." ? (zh ? "选购套餐，或继续处理已经购买的订单。" : "Choose a plan or continue with an existing order.") : siteDescription
+  const kcEnabled = process.env.NEXT_PUBLIC_KC_REDEMPTION_ENABLED === "true"
   const heroImage = config?.hero_image_url || "/images/store/hero-key.webp"
   const heroContent = <>
     <picture>{config?.hero_mobile_image_url && <source media="(max-width: 600px)" srcSet={config.hero_mobile_image_url} />}<img className="store-hero-art" src={heroImage} alt="" fetchPriority="high" /></picture>
-    <div className="store-hero-copy"><span className="store-eyebrow">DIGITAL GOODS, SIMPLY.</span><h1>{heading}</h1><p>{description}</p></div>
+    <div className="store-hero-copy"><h1>{heading}</h1><p>{description}</p>
+      {!config?.hero_link_url && <a className={styles.browse} href="#catalog">{zh ? "选购商品" : "Shop products"} <ArrowRight size={17}/></a>}
+    </div>
   </>
   return <div className="store-home">
-    {config?.hero_enabled !== false && <section className="store-hero" data-testid="store-hero">
+    <div className={cn(styles.entry, config?.hero_enabled === false && styles.noHero)}>
+    {config?.hero_enabled !== false && <section className={cn("store-hero", styles.banner)} data-testid="store-hero">
       {config?.hero_link_url ? <a href={config.hero_link_url} className="block h-full" aria-label={zh ? "查看横幅推荐" : "Explore featured content"}>{heroContent}</a> : heroContent}
     </section>}
+    <nav className={styles.tasks} aria-label={zh ? "已购服务" : "After purchase"}>
+      {kcEnabled && <Link href="/redeem"><Ticket/><span><strong>{zh ? "使用兑换码" : "Redeem a code"}</strong><small>{zh ? "找到对应商品，继续兑换" : "Find the purchase for your code"}</small></span><ArrowRight/></Link>}
+      <Link href="/order/query"><ReceiptText/><span><strong>{zh ? "查询订单" : "Find an order"}</strong><small>{zh ? "取回卡密、查看付款与交付进度" : "Recover codes and check delivery"}</small></span><ArrowRight/></Link>
+    </nav></div>
     {wallet.data && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
       <Link href="/my/account">{zh ? "可用余额" : "Available balance"}　<strong>¥{Number(wallet.data.available_balance).toFixed(2)}</strong></Link>
       <Link className="text-primary underline" href="/my/recharge">{zh ? "账户充值" : "Top up"}</Link>
     </div>}
     <section ref={catalog} id="catalog" className="store-catalog" aria-label={zh ? "商品目录" : "Product catalog"}>
+      <h2 className={styles.catalogTitle}>{zh ? "商品目录" : "Product catalog"}</h2>
       {customerPrices.error && <p role="alert" className="text-sm text-destructive mb-3">{customerPrices.error}</p>}
       <div className="store-catalog-toolbar">
         <LayoutGroup id={selectionId}><div className="store-categories" role="group" aria-label={zh ? "商品分类" : "Categories"}>
@@ -99,16 +104,14 @@ export function HomeContent({ products: initialProducts, categories, siteSlogan,
         <label className="store-stock-filter"><input type="checkbox" checked={inStockOnly} onChange={e => setInStockOnly(e.target.checked)} />{t("home.filterInStock")}</label>
         <button type="button" className="store-reset" onClick={reset}><X size={15} />{zh ? "重置筛选" : "Reset filters"}</button>
       </div>}
-      {filtered.length > 0 ? <div className={cn("store-merchandise", !featured && "store-merchandise-compact")} data-testid="catalog-grid">
+      {catalogFailed && products.length === 0 ? <div className="store-empty" role="alert"><h2>{zh ? "商品目录暂时无法加载" : "Catalog unavailable"}</h2><button onClick={()=>window.location.reload()}>{zh ? "重新加载" : "Try again"}</button></div> :
+       filtered.length > 0 ? <div className={cn("store-merchandise", !featured && "store-merchandise-compact", featured && filtered.length === 1 && styles.single)} data-testid="catalog-grid">
         {featured && <ProductCard product={featured} featured priority />}
         <div className="store-product-list">
           <AnimatePresence initial={false} mode="popLayout">{pagination.items.map((product, index) => <ProductCard key={product.id} product={product} priority={!featured && index === 0} />)}</AnimatePresence>
         </div>
       </div> : <div className="store-empty" data-testid="catalog-empty"><Search size={36} strokeWidth={1.3} /><h2>{t("home.noProducts")}</h2><p>{zh ? "试试其他关键词，或调整筛选条件。" : "Try another keyword or adjust your filters."}</p><button type="button" onClick={reset}>{zh ? "重置筛选" : "Reset filters"}</button></div>}
       <CatalogPagination page={pagination.page} totalPages={pagination.totalPages} totalProducts={filtered.length} mobile={mobile} featured={Boolean(featured)} onPage={changePage} />
-    </section>
-    <section className="store-purchase-steps" aria-label={zh ? "购买流程" : "How it works"}>
-      {steps.map((step,i) => <div className="store-step" key={step.title}><span className="store-step-icon"><step.icon size={23} strokeWidth={1.7} /></span><div><h3><span>{i+1}</span>{step.title}</h3><p>{step.detail}</p></div>{i<2 && <ChevronRight className="store-step-arrow" size={17} />}</div>)}
     </section>
   </div>
 }

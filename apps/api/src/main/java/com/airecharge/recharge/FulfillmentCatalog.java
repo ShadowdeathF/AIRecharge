@@ -4,6 +4,7 @@ import com.airecharge.constant.ErrorCode;
 import com.airecharge.entity.*;
 import com.airecharge.exception.BusinessException;
 import com.airecharge.repository.*;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import lombok.RequiredArgsConstructor;
 
@@ -60,6 +61,43 @@ public class FulfillmentCatalog {
 
     public record Config(String mode, String provider, String product, String plan) {}
 
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record PurchaseAvailability(boolean available, boolean requiresLogin, List<String> paymentMethods, String reason) {
+        boolean acceptsPayment(String method) {
+            if (paymentMethods == null) return true;
+            // Wallet aliases are case-insensitive; gateway codes such as "mock" are exact.
+            if ("wallet".equalsIgnoreCase(method) || "balance".equalsIgnoreCase(method))
+                method = method.toLowerCase(Locale.ROOT);
+            return method != null && paymentMethods.contains(method);
+        }
+    }
+
+    private static final List<String> TEST_PAYMENTS = List.of("mock", "wallet", "balance");
+
+    public PurchaseAvailability purchaseAvailability(Config cfg) {
+        boolean requiresLogin = !CDK.equals(cfg.mode());
+        boolean auto = AUTO.equals(cfg.mode());
+        String reason = null;
+        if (requiresLogin && !enabled) reason = "该交付方式暂未开放";
+        else if (auto) {
+            if (!"MOCK".equals(cfg.provider())) reason = "此渠道暂未开放账号充值";
+            else if (!mockPayments) reason = "当前环境未开放测试支付";
+            else if (!cipher.ready() || !providers.findById(cfg.provider()).filter(ProviderConfig::isEnabled).isPresent())
+                reason = "充值服务暂不可用";
+        }
+        return new PurchaseAvailability(reason == null, requiresLogin, auto ? TEST_PAYMENTS : null, reason);
+    }
+
+    public static PurchaseAvailability combinedAvailability(List<PurchaseAvailability> choices) {
+        var offered = choices.stream().filter(PurchaseAvailability::available).toList();
+        if (offered.isEmpty()) return new PurchaseAvailability(false, choices.stream().allMatch(PurchaseAvailability::requiresLogin),
+                null, "当前各规格的交付服务均未开放");
+        boolean requiresLogin = offered.stream().allMatch(PurchaseAvailability::requiresLogin);
+        List<String> payments = offered.stream().anyMatch(choice -> choice.paymentMethods() == null) ? null
+                : offered.stream().flatMap(choice -> choice.paymentMethods().stream()).distinct().toList();
+        return new PurchaseAvailability(true, requiresLogin, payments, null);
+    }
+
     public static Config resolve(Product product, ProductSpec spec) {
         String mode =
                 first(
@@ -93,7 +131,10 @@ public class FulfillmentCatalog {
     }
 
     public long available(Product product, UUID specId) {
-        var cfg = resolve(product, specId);
+        return available(product, specId, resolve(product, specId));
+    }
+
+    public long available(Product product, UUID specId, Config cfg) {
         if (MANUAL.equals(cfg.mode())) return Integer.MAX_VALUE;
         if (AUTO.equals(cfg.mode()) && cfg.provider() == null) return 0;
         return cards.availableFor(
@@ -102,18 +143,10 @@ public class FulfillmentCatalog {
 
     public void snapshot(OrderItem item, Product product, UUID userId, String paymentMethod) {
         Config cfg = resolve(product, item.getSpecId());
-        if (!CDK.equals(cfg.mode()) && (!enabled || userId == null)) throw bad("该交付方式需要登录且已启用");
-        if (AUTO.equals(cfg.mode())) {
-            if (!"MOCK".equals(cfg.provider())) throw bad("真实供应商安全授权未开放");
-            if (!(mockPayments
-                    && ("mock".equals(paymentMethod)
-                            || "balance".equalsIgnoreCase(paymentMethod)
-                            || "wallet".equalsIgnoreCase(paymentMethod))))
-                throw bad("模拟供应商仅支持测试支付");
-            if (!cipher.ready()) throw bad("未配置查询凭证加密密钥");
-            if (!providers.findById(cfg.provider()).filter(ProviderConfig::isEnabled).isPresent())
-                throw bad("供应商未启用");
-        }
+        PurchaseAvailability availability = purchaseAvailability(cfg);
+        if (!availability.available()) throw bad(availability.reason());
+        if (availability.requiresLogin() && userId == null) throw bad("该交付方式需要登录");
+        if (!availability.acceptsPayment(paymentMethod)) throw bad("模拟供应商仅支持测试支付");
         item.setFulfillmentMode(cfg.mode());
         item.setProviderCode(cfg.provider());
         item.setUpstreamProduct(cfg.product());

@@ -95,16 +95,17 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     const delivery = new URL('/order/query?orderId='+orderId,base).href
     await page.goto(delivery,{waitUntil:'domcontentloaded'})
 
-    const check = page.getByRole('button',{name:'查看兑换状态',exact:true})
-    await check.nth(quantity-1).waitFor()
-    assert.equal(await check.count(),quantity)
-    const codes = await page.getByText(/^KC-[A-HJ-NP-Z2-9]{26}$/).allTextContents()
-    assert.equal(new Set(codes).size,quantity)
+    const units = page.locator('section[aria-label]').filter({has:page.getByRole('button',{name:'复制卡密',exact:true})})
+    const codes = []
     for (let i=0;i<quantity;i++) {
-      await check.nth(i).click()
-      await page.getByRole('button',{name:'申请兑换',exact:true}).click()
-      await page.getByText('等待履约方验证账号授权。',{exact:true}).nth(i).waitFor()
+      const unit = units.nth(i)
+      await unit.getByText('待兑换',{exact:true}).waitFor()
+      await unit.getByRole('button',{name:'显示',exact:true}).click()
+      codes.push(await unit.locator('code').innerText())
+      await unit.getByRole('button',{name:'授权充值账号',exact:true}).click()
+      await unit.getByText('待授权账号',{exact:true}).waitFor()
     }
+    assert.equal(new Set(codes).size,quantity)
     assert.deepEqual(await storefrontRedemption(page,orderId,codes[0],'redeem'),{status:200,redemption:'awaiting_authorization'})
 
     const other = await login(env('KC_TEST_OTHER_BUYER'),env('KC_TEST_OTHER_PASSWORD'))
@@ -124,8 +125,8 @@ test('live storefront, inventory and KC persist and recover a test order', {time
       assert.equal((await partner('/v1/fulfillment/authorization',expired)).status,'authorization_expired')
     }
     for (let i=0;i<quantity;i++) {
-      await check.nth(i).click()
-      await page.getByText('账号授权已过期，请重新授权后查询。',{exact:true}).nth(i).waitFor()
+      await units.nth(i).getByRole('button',{name:'刷新进度'}).click()
+      await units.nth(i).getByText('授权已过期',{exact:true}).waitFor()
     }
     assert.deepEqual(await newOrders('pending'),[])
     assert.equal(orbit.acceptedCount,0)
@@ -162,17 +163,15 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     assert.deepEqual(await newOrders('pending'),[])
     const reopenedDelivery = page.waitForResponse(r =>
       new URL(r.url()).pathname === '/api/orders/deliver' && r.request().method() === 'POST')
+    const results = codes.map(code => page.waitForResponse(r => new URL(r.url()).pathname === '/api/user/kc/orders/'+orderId+'/result'
+      && r.request().method() === 'POST' && r.request().postDataJSON()?.code === code))
     await page.reload({waitUntil:'domcontentloaded'})
     const reopenedResponse = await reopenedDelivery
     assert.equal(reopenedResponse.status(),200,'Reopened order delivery request failed')
     assert.equal((await reopenedResponse.json()).data?.[0]?.status,'DELIVERED')
-    const recheck = page.getByRole('button',{name:'查看兑换状态',exact:true})
     const states = []
-    for (let i=quantity-1;i>=0;i--) {
-      const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === '/api/user/kc/orders/'+orderId+'/result'
-        && r.request().method() === 'POST' && r.request().postDataJSON()?.code === codes[i])
-      await recheck.nth(i).click()
-      const response = await refreshed
+    for (let i=0;i<quantity;i++) {
+      const response = await results[i]
       assert.equal(response.status(),200)
       const state = (await response.json()).data.status
       assert.ok(['fulfilled','failed'].includes(state))
@@ -181,12 +180,12 @@ test('live storefront, inventory and KC persist and recover a test order', {time
     }
     assert.deepEqual(states.sort(),expectedStates.sort())
     assert.deepEqual(states,quantity === 1 ? ['fulfilled'] : ['failed','fulfilled'])
-    const success = page.getByText('履约方已确认权益到账。',{exact:true})
-    const failure = page.getByText('履约方已确认兑换失败，请联系商家。',{exact:true})
+    const success = page.getByText('权益已到账',{exact:true})
+    const failure = page.getByText('兑换失败',{exact:true})
     await success.waitFor()
     if (quantity === 2) await failure.waitFor()
     else assert.equal(await failure.count(),0)
-    assert.equal(await page.getByRole('button',{name:'申请兑换',exact:true}).count(),0)
+    assert.equal(await page.getByRole('button',{name:'授权充值账号',exact:true}).count(),0)
     console.log('Store order '+orderId+' verified expired authorization, renewed authorization and '+quantity+
       ' delivered code(s). KC terminal states: '+states.join(', ')+'.')
   } finally {

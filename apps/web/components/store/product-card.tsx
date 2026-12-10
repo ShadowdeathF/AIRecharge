@@ -15,6 +15,9 @@ export const ProductCard = forwardRef<HTMLElement, { product: ProductCardType; p
   const { locale, t } = useLocale()
   const zh = locale === "zh"
   const url = `/product/${product.id}`
+  const available = product.has_purchasable_option ?? product.stock_available > 0
+  const stockLabel = available ? (zh ? "可购买" : "Available") : product.stock_available > 0
+    ? (zh ? "暂未开放购买" : "Sales unavailable") : (zh ? "暂时缺货" : "Out of stock")
   return <motion.article
     ref={ref}
     tabIndex={-1}
@@ -36,7 +39,7 @@ export const ProductCard = forwardRef<HTMLElement, { product: ProductCardType; p
     <div className="store-product-info">
       <Link href={url} className="store-product-title"><h2 title={product.title}>{product.title}</h2></Link>
       <p className="store-product-description">{product.description || ""}</p>
-      <div className="store-product-meta">{product.has_specs && <span>{zh ? "多规格可选" : "Multiple options"}</span>}<span className={cn("store-stock", product.stock_available <= 0 && "store-stock-empty")}>{product.stock_available > 0 ? (zh ? "现货" : "In stock") : (zh ? "暂时缺货" : "Out of stock")}</span><span>{product.fulfillment_mode === "AUTO_RECHARGE" ? (zh?"自动充值":"Account recharge") : product.fulfillment_mode === "MANUAL_DELIVERY" ? (zh?"人工交付":"Manual delivery") : (zh?"CDK 交付":"Code delivery")}</span></div>
+      <div className="store-product-meta"><span className={cn("store-stock", !available && "store-stock-empty")}>{stockLabel}</span><span>{product.has_specs ? (zh ? "查看规格与交付方式" : "See options and delivery") : product.fulfillment_mode === "AUTO_RECHARGE" ? (zh?"账号充值":"Account recharge") : product.fulfillment_mode === "MANUAL_DELIVERY" ? (zh?"人工交付":"Manual delivery") : (zh?"付款后发码":"Code after payment")}</span></div>
       <div className="store-product-bottom"><p className="store-price"><span>{getCurrencySymbol(product.currency)}</span>{product.base_price.toFixed(2)}{product.has_specs && <small>{t("home.startFrom")}</small>}</p><Link href={url} className="store-product-link store-primary-button" title={zh ? `查看 ${product.title} 详情` : `View ${product.title} details`}><span className="store-product-link-label">{zh ? "查看详情" : "View details"}</span><ArrowRight size={16} /></Link></div>
     </div>
   </motion.article>

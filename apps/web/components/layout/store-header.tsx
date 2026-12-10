@@ -50,6 +50,7 @@ export function StoreHeader({ siteName }: { siteName: string }) {
     </Link>
     <nav className="store-desktop-nav" aria-label={zh ? "主导航" : "Main navigation"}>
       <Link href="/" className={cn(pathname === "/" && "active")} aria-current={pathname === "/" ? "page" : undefined}>{zh ? "商城" : "Store"}</Link>
+      {process.env.NEXT_PUBLIC_KC_REDEMPTION_ENABLED === "true" && <Link href="/redeem" className={cn(pathname === "/redeem" && "active")} aria-current={pathname === "/redeem" ? "page" : undefined}>{zh ? "兑换中心" : "Redeem"}</Link>}
       <Link href="/order/query" className={cn(pathname === "/order/query" && "active")} aria-current={pathname === "/order/query" ? "page" : undefined}>{t("nav.orders")}</Link>
     </nav>
     <form className="store-header-search" role="search" onSubmit={e => { e.preventDefault(); if (pathname !== "/") router.push("/"); else document.getElementById("catalog")?.scrollIntoView({ behavior: "smooth" }) }}>

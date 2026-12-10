@@ -26,7 +26,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function HomePage() {
   const [products, categories, config] = await Promise.all([
-    getCatalogProducts().catch(() => []),
+    getCatalogProducts().catch(() => null),
     getCategories().catch(() => []),
     getSiteConfig().catch(() => null),
   ])
@@ -45,7 +45,8 @@ export default async function HomePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <HomeContent
-        products={products}
+        products={products ?? []}
+        catalogFailed={products === null}
         categories={categories}
         siteSlogan={config?.site_slogan || ""}
         siteDescription={config?.site_description || ""}

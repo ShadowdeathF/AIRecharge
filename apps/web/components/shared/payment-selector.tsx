@@ -16,16 +16,19 @@ export function PaymentSelector({ channels, selected, onSelect }: PaymentSelecto
       {channels.map((ch) => (
         <button
           key={ch.channel_code}
+          type="button"
+          aria-pressed={selected === ch.channel_code}
           onClick={() => onSelect(ch.channel_code)}
           className={cn(
-            "flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all",
+            "flex min-h-11 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all",
+            channels.length === 1 && "col-span-2 sm:col-span-1",
             selected === ch.channel_code
               ? "border-primary bg-primary/5 text-primary"
               : "border-border text-foreground hover:border-primary/50 hover:bg-accent"
           )}
         >
           <PaymentIcon method={ch.channel_code} className="h-5 w-5 shrink-0" />
-          <span className="truncate">{ch.channel_name}</span>
+          <span className="min-w-0 break-words text-left">{ch.channel_name}</span>
         </button>
       ))}
     </div>

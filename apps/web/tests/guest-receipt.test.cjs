@@ -15,7 +15,7 @@ test("email fragment is scrubbed and sent only on operations for its exact order
     const m={exports:{}};new Function("module","exports","window",compiled)(m,m.exports,window);return m.exports
   }
   const api=freshTabModule();api.captureGuestReceipt();assert.equal(location.hash,"")
-  for(const action of ["refresh","repay","status","export"]) {
+  for(const action of ["refresh","repay","status","export","kc/result","kc/redeem","kc/authorization"]) {
     assert.equal(freshTabModule().receiptFor("/orders/"+order+"/"+action),token)
     assert.equal(api.receiptFor("/orders/"+other+"/"+action),undefined)
   }
@@ -26,4 +26,6 @@ test("email fragment is scrubbed and sent only on operations for its exact order
   }
   assert.equal(api.receiptFor("/orders/"+order+"/mock-pay"),undefined)
   assert.equal(api.receiptFor("/user/profile"),undefined)
+  assert.equal(api.receiptFor("/user/kc/lookup"),undefined)
+  assert.equal(api.receiptFor("/orders/"+order+"/kc/confirm"),undefined)
 })

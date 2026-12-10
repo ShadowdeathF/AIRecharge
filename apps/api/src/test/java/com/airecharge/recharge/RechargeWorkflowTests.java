@@ -49,6 +49,8 @@ class RechargeWorkflowTests {
     @Autowired RechargeWorkflow workflow;
     @Autowired ProviderService providers;
     @Autowired FulfillmentCatalog catalog;
+    @Autowired com.airecharge.service.ProductService products;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
     @Autowired MailNotices notices;
     @Autowired NotificationService notifications;
     @Autowired MockRedemptions mockJobs;
@@ -487,6 +489,52 @@ class RechargeWorkflowTests {
         workflow.review(t.getId(), "COMPLETE_MANUAL", "人工确认权益已生效", UUID.randomUUID());
         assertTrue(deliver(id).contains("DELIVERED"));
         assertFalse(notices.existsByEventKey("cdk-delivery:" + id));
+    }
+
+    @Test
+    void publicAvailabilityDistinguishesSupplierStockFromCheckoutAndResolvesEachSpec() {
+        var purchase = purchase("mock-success", true, false);
+        tx.executeWithoutResult(txStatus -> {
+            Product p = em.find(Product.class, purchase.product());
+            var single = json.valueToTree(products.getProductDetail(p.getId())).path("purchase_availability");
+            assertTrue(single.path("available").asBoolean());
+            assertTrue(single.path("requires_login").asBoolean());
+            assertEquals("mock", single.path("payment_methods").get(0).asText());
+            p.setSpecEnabled(true);
+            p.setProviderCode("AI_CLUB");
+            ProductSpec direct = new ProductSpec();
+            direct.setName("直充");
+            direct.setProductId(p.getId());
+            direct.setPrice(BigDecimal.TEN);
+            em.persist(direct);
+            ProductSpec cdk = new ProductSpec();
+            cdk.setName("兑换码");
+            cdk.setSortOrder(1);
+            cdk.setFulfillmentMode(FulfillmentCatalog.CDK);
+            cdk.setProductId(p.getId());
+            cdk.setPrice(BigDecimal.TEN);
+            em.persist(cdk);
+            CardKey inventory = new CardKey();
+            inventory.setContent(UUID.randomUUID().toString());
+            inventory.setProductId(p.getId());
+            inventory.setSpecId(direct.getId());
+            inventory.setProviderCode("AI_CLUB");
+            em.persist(inventory);
+            var detail = json.valueToTree(products.getProductDetail(p.getId()));
+            assertFalse(detail.path("has_purchasable_option").asBoolean(true));
+            var aggregate = detail.path("purchase_availability");
+            var closed = detail.path("specs").get(0);
+            var open = detail.path("specs").get(1).path("purchase_availability");
+            assertTrue(aggregate.path("available").asBoolean());
+            assertFalse(aggregate.path("requires_login").asBoolean(true));
+            assertTrue(aggregate.path("payment_methods").isNull());
+            assertEquals(1, closed.path("stock_available").asInt());
+            assertFalse(closed.path("purchase_availability").path("available").asBoolean(true));
+            assertFalse(closed.path("purchase_availability").path("reason").asText().isBlank());
+            assertTrue(open.path("available").asBoolean());
+            assertFalse(open.path("requires_login").asBoolean(true));
+            txStatus.setRollbackOnly();
+        });
     }
 
     @Test

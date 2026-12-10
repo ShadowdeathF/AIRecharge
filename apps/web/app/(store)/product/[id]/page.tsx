@@ -1,9 +1,7 @@
 import { notFound } from "next/navigation"
-import { getProductArtwork } from "@/lib/store-art"
 import { getProductDetail, getPaymentChannels } from "@/services/api-server"
 import { ProductActions } from "./product-actions"
 import { ProductBreadcrumb } from "./product-breadcrumb"
-import { ProductDescription } from "./product-description"
 import { ScrollToTop } from "./scroll-to-top"
 import type { Metadata } from "next"
 import type { PaymentChannelItem } from "@/types"
@@ -45,7 +43,9 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
 
   if (!product) notFound()
 
-  const inStock = (product.specs?.[0]?.stock_available ?? product.stock_available ?? 0) > 0
+  const inStock = product.spec_enabled !== false && product.specs?.length
+    ? product.specs.some(spec => spec.stock_available > 0)
+    : product.stock_available > 0
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000"
 
   const breadcrumbLd = {
@@ -90,22 +90,7 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
       {/* Breadcrumb */}
       <ProductBreadcrumb title={product.title} />
 
-      <div className="store-product-detail grid gap-8 lg:grid-cols-5">
-        {/* Left: Image — server rendered */}
-        <div className="lg:col-span-2">
-          <div className="relative aspect-[5/3] overflow-hidden rounded-xl bg-muted lg:aspect-square">
-            <img src={getProductArtwork(product)} alt={product.title} className="h-full w-full object-contain" />
-          </div>
-        </div>
-
-        {/* Right: Interactive purchase section */}
-        <div className="lg:col-span-3">
-          <ProductActions product={product} channels={channels} />
-        </div>
-      </div>
-
-      {/* Product Description */}
-      <ProductDescription product={product} />
+      <ProductActions product={product} channels={channels} />
 
       {/* Scroll to top */}
       <ScrollToTop />

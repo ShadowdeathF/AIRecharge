@@ -1,0 +1,30 @@
+.entry { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(16rem,1fr); gap:1rem; margin-bottom:1rem }
+.entry.noHero { grid-template-columns:1fr }
+.entry .banner { height:auto; min-height:13rem; margin:0 }
+.entry .banner h1 { margin-top:0 }
+.browse { display:inline-flex; gap:.6rem; align-items:center; margin-top:1rem; padding:.55rem .95rem; border-radius:.55rem; background:#144432; color:#fff; font-weight:650 }
+.tasks { display:grid; gap:.7rem }
+.tasks a { display:flex; align-items:center; gap:1rem; padding:1rem 1.3rem; border:1px solid hsl(var(--border)); border-radius:.85rem; background:hsl(var(--card)); color:hsl(var(--foreground)); }
+.tasks a:hover { border-color:hsl(var(--primary)); background:hsl(var(--accent)) }
+.tasks span { flex:1 }
+.tasks small,.tasks strong { display:block }
+.tasks strong { font-size:1.1rem }
+.tasks small { margin-top:.3rem; color:hsl(var(--muted-foreground)) }
+.tasks svg:first-child { color:hsl(var(--primary)); flex-shrink:0 }
+.tasks svg:last-child { width:1rem }
+.catalogTitle { font-size:1.3rem; font-weight:700; margin:1.5rem 0 .5rem }
+.single:global(.store-merchandise) { display:block }
+.single :global(.store-product-list) { display:none }
+.single:global(.store-merchandise) > :global(article.store-product.store-product-featured) { display:grid; grid-template-columns:minmax(9rem,24%) minmax(0,1fr); min-height:0; height:auto }
+.single:global(.store-merchandise) > :global(article.store-product.store-product-featured .store-product-image) { height:12rem; min-height:0; width:100%; margin:0 }
+.single :global(.store-featured-badge) { display:none }
+@media(max-width:700px) {
+  .entry { grid-template-columns:minmax(0,1fr) }
+  .entry .banner { min-height:10rem }
+  .tasks { grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)) }
+  .tasks a { flex-wrap:wrap; padding:.8rem; gap:.5rem }
+  .tasks strong { font-size:.95rem }
+  .tasks svg:last-child { display:none }
+  .single:global(.store-merchandise) > :global(article.store-product.store-product-featured) { grid-template-columns:minmax(5rem,26%) minmax(0,1fr) }
+  .single:global(.store-merchandise) > :global(article.store-product.store-product-featured .store-product-image) { height:8rem }
+}

@@ -54,6 +54,18 @@ public interface CardKeyRepository extends JpaRepository<CardKey, UUID>, org.spr
            "where i.orderId=:orderId and i.id=k.orderItemId and (i.fulfillmentMode is null or i.fulfillmentMode='CDK_DELIVERY'))")
     List<CardKey> deliveredCustomerKeys(UUID orderId);
 
+    interface OwnedCodeOrder {
+        UUID getOrderId();
+        String getProductTitle();
+        String getSpecName();
+    }
+
+    @Query("select distinct k.orderId as orderId, i.productTitle as productTitle, i.specName as specName from CardKey k, Order o, OrderItem i " +
+            "where k.content=:code and k.providerCode is null and k.status=com.airecharge.constant.CardKeyStatus.SOLD " +
+            "and o.id=k.orderId and o.userId=:userId and o.status=com.airecharge.constant.OrderStatus.DELIVERED " +
+            "and i.id=k.orderItemId and i.orderId=o.id and (i.fulfillmentMode is null or i.fulfillmentMode='CDK_DELIVERY')")
+    List<OwnedCodeOrder> ownedCodeOrders(UUID userId, String code, Pageable limit);
+
     long countByProductIdAndStatus(UUID productId, CardKeyStatus status);
 
     long countByProductIdAndSpecIdAndStatus(UUID productId, UUID specId, CardKeyStatus status);

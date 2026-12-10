@@ -2,12 +2,15 @@
 
 import { useState, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
-import { Zap, Minus, Plus, ShoppingCart, Package, TrendingUp } from "lucide-react"
+import Link from "next/link"
+import { ArrowRight, Check, KeyRound, Minus, PackageCheck, Plus, ShoppingCart, UserRound } from "lucide-react"
+import { getProductArtwork } from "@/lib/store-art"
+import { ProductDescription } from "./product-description"
 import { toast } from "sonner"
 import { useLocale, useAuth, useCart } from "@/lib/context"
 import { orderApi, getApiErrorMessage, setTurnstileHeaders } from "@/services/api"
 import { Turnstile, useTurnstile } from "@/components/shared/turnstile"
-import { cn, validateEmail, generateIdempotencyKey, getCurrencySymbol, detectPaymentDevice, isMobileDevice } from "@/lib/utils"
+import { cn, validateEmail, getCurrencySymbol, detectPaymentDevice, isMobileDevice } from "@/lib/utils"
 import { PurchaseInvoice } from "@/components/store/purchase-invoice"
 import { WalletCheckout } from "@/components/store/wallet-checkout"
 import { CheckoutRecovery } from "@/components/store/checkout-recovery"
@@ -15,7 +18,7 @@ import { checkoutAttempt } from "@/lib/checkout-attempt"
 import { PaymentSelector } from "@/components/shared/payment-selector"
 import { useCustomerProduct } from "@/hooks/use-customer-pricing"
 import { customerUnitPrice } from "@/lib/customer-pricing"
-import type { ProductDetail, ProductSpec, PaymentChannelItem } from "@/types"
+import type { ProductDetail, PaymentChannelItem } from "@/types"
 
 interface ProductActionsProps {
   product: ProductDetail
@@ -25,7 +28,8 @@ interface ProductActionsProps {
 export function ProductActions({ product: initialProduct, channels }: ProductActionsProps) {
   const customerPrices = useCustomerProduct(initialProduct)
   const product = customerPrices.value
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
+  const zh = locale === "zh"
   const { isLoggedIn } = useAuth()
   const { addItem } = useCart()
   const router = useRouter()
@@ -33,16 +37,15 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
 
   const enabledChannels = useMemo(() => channels.filter(c => c.is_enabled), [channels])
 
-  const [selectedSpecChoice, setSelectedSpec] = useState<ProductSpec | null>(
-    product.specs?.[0] || null
-  )
-  const selectedSpec = product.specs?.find(spec => spec.id === selectedSpecChoice?.id) || product.specs?.[0] || null
+  const specs = product.spec_enabled === false ? [] : product.specs || []
+  const [selectedSpecId, setSelectedSpecId] = useState("")
+  const selectedSpec = specs.find(spec => spec.id === selectedSpecId)
+    || specs.find(spec => spec.stock_available > 0 && spec.purchase_availability?.available !== false)
+    || specs[0] || null
   const [quantity, setQuantity] = useState(1)
   const [email, setEmail] = useState("")
   const [emailError, setEmailError] = useState("")
-  const [selectedPayment, setSelectedPayment] = useState(
-    enabledChannels.length > 0 ? enabledChannels[0].channel_code : ""
-  )
+  const [paymentChoice, setSelectedPayment] = useState("")
   const [invoiceRequested,setInvoiceRequested] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const { turnstileToken, setTurnstileToken, handleTurnstileReset } = useTurnstile()
@@ -52,7 +55,31 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
   const currentStock = selectedSpec?.stock_available ?? product.stock_available ?? 0
   const isOutOfStock = currentStock === 0
   const mode = selectedSpec?.fulfillment_mode || product.fulfillment_mode || "CDK_DELIVERY"
-  const deliveryType = mode === "MANUAL_DELIVERY" ? "manual" : "auto"
+  const isRecharge = mode === "AUTO_RECHARGE"
+  const isManual = mode === "MANUAL_DELIVERY"
+  const demo = isRecharge && (selectedSpec?.provider_code || product.provider_code) === "MOCK"
+  const availability = selectedSpec ? selectedSpec.purchase_availability : product.purchase_availability
+  const unavailable = availability ? !availability.available : isRecharge && !demo
+  const loginRequired = (availability?.requires_login ?? (isRecharge || isManual)) && !isLoggedIn
+  const methods = availability ? availability.payment_methods : demo ? ["mock", "wallet", "balance"] : null
+  const paymentChannels = methods ? enabledChannels.filter(channel => methods.includes(channel.channel_code)) : enabledChannels
+  const walletAllowed = !methods || methods.includes("wallet")
+  const selectedPayment = (paymentChoice === "wallet" && isLoggedIn && walletAllowed) || paymentChannels.some(channel => channel.channel_code === paymentChoice)
+    ? paymentChoice : paymentChannels[0]?.channel_code || ""
+  const loginHref = "/login?redirect=" + encodeURIComponent("/product/" + product.id)
+  const symbol = getCurrencySymbol(product.currency)
+  const deliveryName = isRecharge ? (demo ? (zh ? "模拟账号充值" : "Test account recharge") : (zh ? "账号直充" : "Account recharge"))
+    : isManual ? (zh ? "人工交付" : "Manual delivery") : (zh ? "卡密兑换" : "Redemption code")
+  const deliveryHint = isRecharge ? (demo
+    ? (zh ? "付款后在「我的订单」确认测试账号并查看模拟充值进度。" : "After payment, authorize a test account and track the simulation in your orders.")
+    : (zh ? "登录购买后可在原订单查看账号授权和充值进度。" : "Sign in to buy, then follow authorization and recharge progress from your order."))
+    : isManual ? (zh ? "付款后，商家将按商品说明处理。请在原订单查看交付进度。" : "After payment, the merchant processes your order. Check its delivery status in your order.")
+    : (zh ? "付款后在原订单领取卡密，按商品说明兑换。购买多份可分别领取。" : "Collect your codes from the paid order, then follow the product’s redemption instructions.")
+  const DeliveryIcon = isRecharge ? UserRound : isManual ? PackageCheck : KeyRound
+  const deliveryStatus = unavailable
+    ? (zh ? availability?.reason || "此规格暂未开放下单。" : "This option is currently unavailable.")
+    : deliveryHint
+  const purchaseBlocked = isOutOfStock || unavailable || !customerPrices.ready || Boolean(customerPrices.error)
 
   const handleEmailChange = (value: string) => {
     setEmail(value)
@@ -80,7 +107,7 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
       toast.error(t("product.paymentMethod"))
       return
     }
-    if (product.specs.length > 0 && !selectedSpec) return
+    if (specs.length > 0 && !selectedSpec) return
     if (isOutOfStock) {
       toast.error(t("product.outOfStock"))
       return
@@ -117,7 +144,7 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
 
   const handleAddToCart = async () => {
     if (!customerPrices.ready || customerPrices.error) { toast.error(customerPrices.error || "正在读取账户价格，请稍候"); return }
-    if (product.specs.length > 0 && !selectedSpec) return
+    if (specs.length > 0 && !selectedSpec) return
     if (isOutOfStock) {
       toast.error(t("product.outOfStock"))
       return
@@ -135,219 +162,119 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
   }
 
   return (
-    <div className="lg:sticky lg:top-4 flex flex-col gap-4">
-      <CheckoutRecovery/>
-      {/* Title */}
-      <div>
-        <h1 className="text-xl font-bold text-foreground">
-          {product.title}
-        </h1>
-      </div>
-
-      {/* Price + Specs + Stock */}
-      <div className="rounded-lg border border-border p-4 space-y-4">
-        {!customerPrices.ready && <p className="text-sm text-muted-foreground" role="status">正在读取账户价格…</p>}
-        {customerPrices.error && <div className="text-sm text-destructive" role="alert">{customerPrices.error} <button type="button" className="underline" onClick={customerPrices.refresh}>重新读取</button></div>}
-        {customerPrices.ready && !customerPrices.error && (selectedSpec?.price_source || product.price_source) === "COMPANY" && <p className="text-xs font-medium text-primary">{product.company_name} · 企业协议价</p>}
-        {/* Price row + delivery status */}
-        <div className="flex flex-wrap items-baseline justify-between gap-y-2">
-          <div className="flex items-baseline gap-3">
-            <div className="flex items-baseline gap-0.5">
-              <span className="text-lg font-extrabold text-primary">{getCurrencySymbol(product.currency)}</span>
-              <span className="text-2xl font-extrabold text-primary">
-                {currentPrice.toFixed(2)}
-              </span>
+    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-10">
+      <div className="min-w-0 space-y-5 lg:sticky lg:top-5">
+        <header className="flex items-center gap-4 lg:block">
+          <img src={getProductArtwork(product)} alt="" className="h-20 w-20 shrink-0 rounded-xl border border-border bg-muted object-contain lg:mb-5 lg:h-auto lg:max-h-64 lg:w-full" />
+          <div className="min-w-0">
+            {product.category_name && <p className="mb-1 text-sm font-medium text-muted-foreground">{product.category_name}</p>}
+            <h1 className="break-words text-2xl font-bold tracking-tight sm:text-3xl">{product.title}</h1>
+          </div>
+        </header>
+        <section className="rounded-xl border border-border bg-muted/40 p-4" aria-label={zh ? "交付说明" : "Delivery"}>
+          <div className="flex items-start gap-3">
+            <DeliveryIcon aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+            <div aria-live="polite">
+              <h2 className="text-sm font-semibold">{deliveryName}</h2>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{deliveryStatus}</p>
+              {!isLoggedIn && !isManual && !isRecharge && <p className="mt-2 text-sm">{zh
+                ? "游客请保存订单收据，之后可用它找回卡密。"
+                : "Save your guest order receipt to retrieve your codes later."}</p>}
             </div>
           </div>
+        </section>
+        {(product.description || product.detail_md) && <ProductDescription product={product} />}
+      </div>
 
-          {/* Delivery status indicator */}
-          <div className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-3 py-1",
-            deliveryType === "auto"
-              ? "border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-900/20"
-              : "border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20"
-          )}>
-            <span className={cn(
-              "relative inline-flex h-2 w-2 rounded-full",
-              deliveryType === "auto" ? "bg-emerald-500" : "bg-amber-400"
-            )}>
-              {deliveryType === "auto" && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-              )}
-            </span>
-            <span className={cn(
-              "text-xs font-semibold",
-              deliveryType === "auto"
-                ? "text-emerald-700 dark:text-emerald-300"
-                : "text-amber-600 dark:text-amber-300"
-            )}>
-              {mode === "AUTO_RECHARGE" ? "账户自动充值" : mode === "MANUAL_DELIVERY" ? "人工交付" : "CDK 邮件交付"}
-            </span>
-          </div>
-        </div>
-
-        {/* Stock + Sales */}
-        <div className="flex items-center gap-4 text-sm">
-          <span className="flex items-center gap-1.5 text-muted-foreground">
-            <Package className="h-3.5 w-3.5" />
-            {t("product.stock")} {selectedSpec?.stock_available ?? product.stock_available}
-          </span>
-          {((product.sales_count ?? 0) + (product.initial_sales ?? 0)) > 0 && (
-            <span className="flex items-center gap-1.5 text-muted-foreground">
-              <TrendingUp className="h-3.5 w-3.5" />
-              {t("product.sold")} {(product.sales_count ?? 0) + (product.initial_sales ?? 0)}
-            </span>
-          )}
-        </div>
-
-        {/* Spec selection */}
-        {product.specs && product.specs.length > 1 && (
+      <section className="min-w-0 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6 lg:p-8" aria-label={zh ? "购买配置" : "Configure your purchase"}>
+        <CheckoutRecovery/>
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <label className="mb-2 block text-sm font-medium text-foreground">
-              {t("product.selectSpec")}
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {product.specs.map((spec) => (
-                <button
-                  key={spec.id}
-                  onClick={() => {
-                    setSelectedSpec(spec)
-                    setQuantity(1)
-                  }}
-                  className={cn(
-                    "rounded-md border px-3 py-1.5 text-sm font-medium transition-colors",
-                    selectedSpec?.id === spec.id
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border text-foreground hover:border-primary/30"
-                  )}
-                  disabled={spec.stock_available === 0}
-                >
-                  {spec.name}
-                  {spec.stock_available === 0 && (
-                    <span className="ml-1 text-xs text-muted-foreground">
-                      ({t("product.outOfStock")})
-                    </span>
-                  )}
-                </button>
-              ))}
+            <h2 className="text-xl font-semibold tracking-tight">{zh ? "购买配置" : "Configure your purchase"}</h2>
+            {selectedSpec && <p className="mt-1 text-sm text-muted-foreground">{selectedSpec.name}</p>}
+          </div>
+          <p className="text-right">
+            <span className="text-2xl font-bold tabular-nums">{symbol}{currentPrice.toFixed(2)}</span>
+            <span className="ml-1 text-xs text-muted-foreground">{zh ? "/ 份" : "/ unit"}</span>
+          </p>
+        </div>
+        {!customerPrices.ready && <p className="mt-3 text-sm text-muted-foreground" role="status">{zh ? "正在读取账户价格…" : "Loading account pricing…"}</p>}
+        {customerPrices.error && <p className="mt-3 text-sm text-destructive" role="alert">{customerPrices.error} <button type="button" className="underline" onClick={customerPrices.refresh}>{zh ? "重新读取" : "Retry"}</button></p>}
+        {customerPrices.ready && !customerPrices.error && (selectedSpec?.price_source || product.price_source) === "COMPANY" && <p className="text-sm text-primary">{product.company_name} · {zh ? "企业协议价" : "Company pricing"}</p>}
+
+        <div className="mt-5 space-y-5 border-t border-border pt-5">
+          {specs.length > 1 && (
+            <fieldset>
+              <legend className="mb-2 text-sm font-semibold">{t("product.selectSpec")}</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {specs.map(spec => (
+                  <button type="button" key={spec.id} disabled={spec.stock_available === 0} aria-pressed={spec.id === selectedSpec?.id}
+                    onClick={() => { setSelectedSpecId(spec.id); setQuantity(1) }}
+                    className={cn("flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm disabled:opacity-55",
+                      spec.id === selectedSpec?.id ? "border-primary bg-primary/5 text-primary" : "border-border hover:border-primary/50")}>
+                    <span className="break-words">{spec.name}{!spec.stock_available ? <span className="ml-1 text-xs">({t("product.outOfStock")})</span> : spec.purchase_availability?.available === false && <span className="ml-1 text-xs">({zh ? "暂不可买" : "Unavailable"})</span>}</span>
+                    {spec.id === selectedSpec?.id && <Check aria-hidden className="h-4 w-4 shrink-0" />}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <label htmlFor="purchase-quantity" className="text-sm font-semibold">{t("product.quantity")}</label>
+              {!isManual && <p className="text-xs text-muted-foreground">{t("product.stock")} {currentStock}</p>}
+            </div>
+            <div className="inline-flex items-center rounded-lg border border-border">
+              <button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} disabled={quantity <= 1}
+                aria-label={zh ? "减少数量" : "Decrease quantity"} className="grid h-10 w-10 place-items-center disabled:opacity-35"><Minus className="h-4 w-4"/></button>
+              <input id="purchase-quantity" type="number" inputMode="numeric" min={1} max={currentStock || 1} value={quantity}
+                onChange={e => setQuantity(Math.max(1, Math.min(parseInt(e.target.value) || 1, currentStock || 1)))}
+                className="h-10 w-14 border-x border-border bg-background text-center text-sm [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"/>
+              <button type="button" onClick={() => setQuantity(Math.min(quantity + 1, currentStock || 1))} disabled={quantity >= currentStock}
+                aria-label={zh ? "增加数量" : "Increase quantity"} className="grid h-10 w-10 place-items-center disabled:opacity-35"><Plus className="h-4 w-4"/></button>
             </div>
           </div>
-        )}
-      </div>
-
-      {/* Action area */}
-      <div className="rounded-lg border border-border p-4 space-y-4">
-        {/* Quantity */}
-        <div>
-          <label className="mb-2 block text-sm font-medium text-foreground">
-            {t("product.quantity")}
-          </label>
-          <div className="inline-flex items-center rounded-md border border-border">
-            <button
-              onClick={() => setQuantity(Math.max(1, quantity - 1))}
-              className="inline-flex h-9 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-accent"
-              disabled={quantity <= 1}
-            >
-              <Minus className="h-4 w-4" />
-            </button>
-            <input
-              type="number"
-              min={1}
-              max={currentStock || 1}
-              value={quantity}
-              onChange={(e) => {
-                const v = parseInt(e.target.value) || 1
-                setQuantity(Math.min(v, currentStock || 1))
-              }}
-              className="h-9 w-16 border-x border-border bg-background text-center text-sm text-foreground [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-            />
-            <button
-              onClick={() => setQuantity(Math.min(quantity + 1, currentStock || 1))}
-              className="inline-flex h-9 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-accent"
-              disabled={quantity >= currentStock}
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Email input */}
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-foreground">
-            {t("product.email")}
-          </label>
-          <input
-            ref={emailInputRef}
-            type="email"
-            placeholder={t("product.emailPlaceholder")}
-            value={email}
-            onChange={(e) => handleEmailChange(e.target.value)}
-            className={cn(
-              "h-10 w-full rounded-lg border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring",
-              emailError ? "border-destructive" : "border-input"
-            )}
-          />
-          <div className="mt-1.5">
-            <p className="text-xs text-muted-foreground">
-              {t("product.emailFullHint")}
+          <div>
+            <label htmlFor="purchase-email" className="mb-2 block text-sm font-semibold">{t("product.email")}</label>
+            <input id="purchase-email" ref={emailInputRef} type="email" autoComplete="email" placeholder={t("product.emailPlaceholder")}
+              value={email} onChange={e => handleEmailChange(e.target.value)} aria-invalid={!!emailError} aria-describedby="purchase-email-help"
+              className={cn("h-11 w-full rounded-lg border bg-background px-3 text-base focus-visible:outline-primary", emailError ? "border-destructive" : "border-input")} />
+            <p id="purchase-email-help" className={cn("mt-1.5 text-xs", emailError ? "text-destructive" : "text-muted-foreground")}>
+              {emailError || (zh ? "请填写常用邮箱，用于接收订单通知和找回订单。" : "Use an email address you can access for delivery notices and order lookup.")}
             </p>
-            {emailError && (
-              <p className="mt-1 text-xs text-destructive">{emailError}</p>
-            )}
+          </div>
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">{t("product.paymentMethod")}</h3>
+            <PaymentSelector channels={paymentChannels} selected={selectedPayment} onSelect={setSelectedPayment}/>
+            {!paymentChannels.length && selectedPayment !== "wallet" && <p className="text-sm text-muted-foreground">{zh ? "暂无可选外部支付渠道。" : "No external payment methods are available."}</p>}
+            {walletAllowed && <WalletCheckout amount={totalPrice.toFixed(2)} method={selectedPayment} select={setSelectedPayment}/>}
+            <PurchaseInvoice method={selectedPayment} value={invoiceRequested} change={setInvoiceRequested}/>
           </div>
         </div>
 
-        {/* Payment method */}
-        <div>
-          <label className="mb-2 block text-sm font-medium text-foreground">
-            {t("product.paymentMethod")}
-          </label>
-          <PaymentSelector
-            channels={enabledChannels}
-            selected={selectedPayment}
-            onSelect={setSelectedPayment}
-          />
-          <WalletCheckout amount={totalPrice.toFixed(2)} method={selectedPayment} select={setSelectedPayment}/>
-          <PurchaseInvoice method={selectedPayment} value={invoiceRequested} change={setInvoiceRequested}/>
-        </div>
-
-        {/* Total */}
-        <div className="flex items-baseline justify-between border-t border-border pt-4">
-          <span className="text-sm text-muted-foreground">{t("product.totalPrice")}</span>
-          <div className="flex items-baseline gap-0.5">
-            <span className="text-lg font-bold text-primary">{getCurrencySymbol(product.currency)}</span>
-            <span className="text-2xl font-bold text-primary">
-              {totalPrice.toFixed(2)}
-            </span>
+        <div className="mt-6 border-t border-border pt-4">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+            <div><span className="font-semibold">{t("product.totalPrice")}</span><p className="text-xs text-muted-foreground">{symbol}{currentPrice.toFixed(2)} × {quantity}</p></div>
+            <strong className="text-3xl font-semibold tracking-tight text-primary tabular-nums">{symbol}{totalPrice.toFixed(2)}</strong>
           </div>
-        </div>
-
-        <Turnstile onSuccess={setTurnstileToken} onError={handleTurnstileReset} className="mb-3" />
-
-        {/* Action Buttons */}
-        <div className="flex gap-3">
-          <button
-            onClick={handleBuyNow}
-            disabled={submitting || isOutOfStock || !customerPrices.ready || Boolean(customerPrices.error)}
-            className="scheme-glow inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-primary text-sm font-semibold text-primary-foreground transition-all hover:brightness-110 disabled:pointer-events-none disabled:opacity-50"
-          >
-            {submitting ? (
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary-foreground border-t-transparent" />
+          <Turnstile onSuccess={setTurnstileToken} onError={handleTurnstileReset} className="mb-3" />
+          <div className="flex flex-wrap gap-2">
+            {loginRequired && !unavailable ? (
+              <Link href={loginHref} className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">{zh ? "登录后购买" : "Sign in to buy"}</Link>
             ) : (
-              <Zap className="h-4 w-4" />
+              <button type="button" onClick={handleBuyNow} disabled={submitting || purchaseBlocked || !selectedPayment}
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:brightness-105 disabled:opacity-50">
+                {unavailable ? (zh ? "暂不可购买" : "Unavailable") : isOutOfStock ? t("product.outOfStock") : t("product.buyNow")}
+                <ArrowRight aria-hidden className="h-4 w-4"/>
+              </button>
             )}
-            {isOutOfStock ? t("product.outOfStock") : t("product.buyNow")}
-          </button>
-          <button
-            onClick={handleAddToCart}
-            disabled={isOutOfStock || !customerPrices.ready || Boolean(customerPrices.error)}
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-transparent px-5 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-          >
-            <ShoppingCart className="h-4 w-4" />
-            {t("product.addToCart")}
-          </button>
+            <button type="button" onClick={handleAddToCart} disabled={purchaseBlocked || loginRequired}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-medium hover:bg-accent disabled:opacity-50">
+              <ShoppingCart aria-hidden className="h-4 w-4"/>{t("product.addToCart")}
+            </button>
+          </div>
         </div>
-      </div>
+      </section>
     </div>
   )
 }

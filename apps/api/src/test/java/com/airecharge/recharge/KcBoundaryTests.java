@@ -108,7 +108,9 @@ class KcBoundaryTests {
 
     @Test void onlyOwnerOfDeliveredSoldCodeCanSubmit() {
         var orders=mock(OrderRepository.class); var cards=mock(CardKeyRepository.class); var client=mock(KcClient.class);
-        var controller=new KcOrderController(orders,cards,client);
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        var receipts = mock(com.airecharge.service.GuestReceiptService.class);
+        var controller=new KcOrderController(orders,cards,client,new com.airecharge.service.OrderAccess(orders, request, receipts));
         UUID owner=UUID.randomUUID(),orderId=UUID.randomUUID();
         var order=new Order(); order.setUserId(owner); order.setStatus(OrderStatus.DELIVERED);
         var key=new CardKey(); key.setId(UUID.randomUUID()); key.setStatus(CardKeyStatus.SOLD);key.setContent("KC-"+"A".repeat(26));
@@ -129,6 +131,22 @@ class KcBoundaryTests {
             when(client.redeem(key.getContent(),key.getId())).thenReturn("pending");
             controller.redeem(orderId,input);
             verify(client).redeem(key.getContent(),key.getId());
+            RequestContext.clear();
+            order.setUserId(null);
+            assertThrows(BusinessException.class,()->controller.result(orderId,input));
+            order.setSessionToken("local-visitor");
+            request.addHeader("X-Session-Token","other-visitor");
+            assertThrows(BusinessException.class,()->controller.result(orderId,input));
+            request.removeHeader("X-Session-Token");
+            request.addHeader("X-Session-Token","local-visitor");
+            when(client.result(key.getId())).thenReturn("pending");
+            controller.result(orderId,input);
+            request.addHeader("X-Order-Receipt","wrong-receipt");
+            assertThrows(BusinessException.class,()->controller.result(orderId,input));
+            request.removeHeader("X-Order-Receipt");
+            request.addHeader("X-Order-Receipt","valid-receipt");
+            when(receipts.matches(order,"valid-receipt")).thenReturn(true);
+            controller.result(orderId,input);
         } finally {RequestContext.clear();}
     }
 }

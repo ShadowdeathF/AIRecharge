@@ -66,7 +66,15 @@ export interface Category {
   sort_order: number
 }
 
+export interface PurchaseAvailability {
+  available: boolean
+  requires_login: boolean
+  payment_methods: string[] | null
+  reason: string | null
+}
+
 export interface ProductSpec {
+  purchase_availability?: PurchaseAvailability
   fulfillment_mode?: string
   provider_code?: string
   upstream_product?: string
@@ -90,6 +98,8 @@ export interface WholesaleRule {
 
 /** Product list item (returned by GET /products) */
 export interface ProductCard {
+  has_purchasable_option?: boolean
+  purchase_availability?: PurchaseAvailability
   fulfillment_mode?: string
   provider_code?: string
   upstream_product?: string

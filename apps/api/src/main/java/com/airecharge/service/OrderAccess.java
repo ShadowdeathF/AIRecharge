@@ -23,6 +23,13 @@ public class OrderAccess {
         if (!owned(order, true)) throw missing();
     }
 
+    public boolean canRedeem(Order order) {
+        // Legacy guest lookups by order number alone must never authorize redemption.
+        if (order.getUserId() == null && request.getHeader("X-Order-Receipt") == null
+                && (order.getSessionToken() == null || order.getSessionToken().isBlank())) return false;
+        return owned(order, true);
+    }
+
     public Map<String,Object> scopedQuery(Map<String,Object> body) {
         requireSingleReceipt(body);
         Set<UUID> visible = new LinkedHashSet<>();

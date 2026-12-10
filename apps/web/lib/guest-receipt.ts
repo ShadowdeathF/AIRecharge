@@ -30,6 +30,7 @@ export function receiptFor(path: string, body?: BodyInit | null): string | undef
   if(typeof window === "undefined") return
   captureGuestReceipt()
   let id = /^\/orders\/([\da-f-]+)\/(?:status|export|repay|refresh)$/i.exec(path)?.[1]
+  id ??= /^\/orders\/([\da-f-]+)\/kc\/(?:result|redeem|authorization)$/i.exec(path)?.[1]
   if (!id && (path === "/orders/query" || path === "/orders/deliver") && typeof body === "string") {
     try {
       const value = JSON.parse(body)

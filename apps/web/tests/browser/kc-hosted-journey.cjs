@@ -71,7 +71,7 @@ test('a guest pays, receives one code, retries an expired authorization and sees
     await frame.getByRole('button',{name:fixture,exact:true}).click()
     const acknowledgment = posted('/confirm',partner)
     const status = reported(expected)
-    await frame.getByRole('button',{name:'确认账号并授权',exact:true}).click()
+    await frame.getByRole('button',{name:'确认测试账号并授权',exact:true}).click()
     const receipt = await acknowledgment
     assert.equal(receipt.status(),200)
     assert.equal((await receipt.json()).status,expected)
@@ -80,27 +80,47 @@ test('a guest pays, receives one code, retries an expired authorization and sees
     assert.equal(page.url(),deliveryUrl)
   }
 
-  await page.getByRole('button',{name:'授权充值账号',exact:true}).click()
-  const preflightDialog = page.getByRole('dialog',{name:'授权充值账号'})
-  const form = preflightDialog.frameLocator('iframe')
-  const expiredDate = '2000-01-01T00:00:00Z'
-  const preview = {user:{email:'preview@example.invalid'},account:{planType:'plus'},expires:expiredDate}
-  await form.locator('#session').fill(JSON.stringify(preview))
-  const checked = posted('/preflight',partner)
-  await form.getByRole('button',{name:'查询 KC 核验状态',exact:true}).click()
-  const response = await checked
-  assert.equal(response.status(),200)
-  const payload = response.request().postDataJSON()
-  assert.equal(Object.keys(payload).sort().join(','),'declaredExpiry,ticket')
-  assert.equal(payload.declaredExpiry,Date.parse(expiredDate))
-  assert.deepEqual(await response.json(),{
-    orderAuthorization:'ready', declaredExpiryStatus:'elapsed', accountVerification:'unavailable',
-  })
-  await form.getByText(/KC 预检未通过/).waitFor()
-  const stillWaiting = reported('awaiting_authorization')
-  await preflightDialog.getByRole('button',{name:'关闭授权窗口'}).click()
-  await stillWaiting
-  assert.equal(page.url(),deliveryUrl)
+  const partnerPosts = []
+  const leakedFields = []
+  const previewEmail = 'preview@example.invalid'
+  function recordRequest(request) {
+    const url = new URL(request.url())
+    if (url.origin === partner && request.method() === 'POST') partnerPosts.push(url.pathname)
+    if (request.url().includes(encodeURIComponent(previewEmail)) || request.postData()?.includes(previewEmail)) {
+      leakedFields.push(url.pathname)
+    }
+  }
+  page.on('request',recordRequest)
+  for (const [expires,expected,notice] of [
+    ['2099-01-01T00:00:00Z','not_elapsed',/尚未到达/],
+    ['2000-01-01T00:00:00Z','elapsed',/KC 预检未通过/],
+  ]) {
+    await page.getByRole('button',{name:'授权充值账号',exact:true}).click()
+    const preflightDialog = page.getByRole('dialog',{name:'授权充值账号'})
+    const form = preflightDialog.frameLocator('iframe')
+    const preview = {user:{email:previewEmail},account:{planType:'plus'},expires}
+    await form.locator('#session').fill(JSON.stringify(preview))
+    const checked = posted('/preflight',partner)
+    await form.getByRole('button',{name:'确认账号并提交 KC 预检',exact:true}).click()
+    const response = await checked
+    assert.equal(response.status(),200)
+    const payload = response.request().postDataJSON()
+    assert.equal(Object.keys(payload).sort().join(','),'declaredExpiry,ticket')
+    assert.equal(payload.declaredExpiry,Date.parse(expires))
+    assert.deepEqual(await response.json(),{
+      orderAuthorization:'ready', declaredExpiryStatus:expected, accountVerification:'unavailable',
+    })
+    await form.getByText(notice).waitFor()
+    await form.getByRole('button',{name:'重新查询 KC 预检',exact:true}).waitFor()
+    assert.equal(await form.getByRole('button',{name:'确认测试账号并授权',exact:true}).count(),0)
+    const stillWaiting = reported('awaiting_authorization')
+    await preflightDialog.getByRole('button',{name:'关闭授权窗口'}).click()
+    await stillWaiting
+    assert.equal(page.url(),deliveryUrl)
+  }
+  page.off('request',recordRequest)
+  assert.deepEqual(partnerPosts,['/preflight','/preflight'])
+  assert.deepEqual(leakedFields,[])
 
   await confirm('授权充值账号','填入过期示例','authorization_expired')
   await confirm('重新授权充值账号','填入有效示例','pending')

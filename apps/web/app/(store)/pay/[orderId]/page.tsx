@@ -162,15 +162,16 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
         if (result.status === "PAID" || result.status === "DELIVERED") {
           refreshCart()
         }
+      } else {
+        toast.info(t("payment.statusRefreshed"))
       }
-    } catch {
-      // silent
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, t))
     } finally {
       setIsRefreshing(false)
       setRefreshCooldown(MANUAL_REFRESH_COOLDOWN)
-      toast.info(t("payment.statusRefreshed"))
     }
-  }, [refreshCooldown, isRefreshing, orderId, t])
+  }, [refreshCooldown, isRefreshing, orderId, refreshCart, t])
 
   const handleMockPayment = async () => {
     if (mockPaying) return

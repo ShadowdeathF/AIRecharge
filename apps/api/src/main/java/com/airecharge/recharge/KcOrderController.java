@@ -46,7 +46,7 @@ public class KcOrderController {
     @PostMapping({"/user/kc/orders/{orderId}/result", "/orders/{orderId}/kc/result"})
     public ApiResponse<?> result(@PathVariable UUID orderId, @Valid @RequestBody Code input) {
         CardKey card = ownedDelivery(orderId, input.code());
-        return ApiResponse.success(Map.of("status", kc.result(card.getId())));
+        return ApiResponse.success(kc.receipt(card.getId()));
     }
 
     @PostMapping({"/user/kc/orders/{orderId}/authorization", "/orders/{orderId}/kc/authorization"})

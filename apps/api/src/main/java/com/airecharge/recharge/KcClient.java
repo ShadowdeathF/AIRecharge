@@ -2,6 +2,8 @@ package com.airecharge.recharge;
 
 import static com.airecharge.recharge.FulfillmentCatalog.bad;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -17,6 +19,7 @@ import java.security.*;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.concurrent.*;
 import org.springframework.beans.factory.annotation.Value;
@@ -68,9 +71,31 @@ public class KcClient {
         return status(call("/v1/redemptions", Map.of("code", code, "plan", plan, "clientOrder", unit.toString())), unit);
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RedemptionResult(String status,
+            @JsonProperty("finishedAt") String finishedAt,
+            @JsonProperty("fulfillmentMode") String fulfillmentMode) {}
+
     public String result(UUID unit) {
+        return receipt(unit).status();
+    }
+
+    public RedemptionResult receipt(UUID unit) {
         JsonNode data = call("/v1/redemptions/result", Map.of("clientOrder", unit.toString()));
-        return data == null ? "not_started" : status(data, unit);
+        String state = data == null ? "not_started" : status(data, unit);
+        if (!"fulfilled".equals(state)) return new RedemptionResult(state, null, null);
+        String mode = "test".equals(data.path("fulfillmentMode").textValue()) ? "test" : null;
+        return new RedemptionResult(state, utcTimestamp(data.path("finishedAt").textValue()), mode);
+    }
+
+    private static String utcTimestamp(String value) {
+        if (value == null || !value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z")) return null;
+        try {
+            Instant.parse(value);
+            return value;
+        } catch (DateTimeParseException invalidDate) {
+            return null;
+        }
     }
 
     public String authorization(UUID unit) {

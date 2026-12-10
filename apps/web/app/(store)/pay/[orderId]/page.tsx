@@ -32,7 +32,7 @@ const MANUAL_REFRESH_COOLDOWN = 10 // 10 seconds
 
 export default function PaymentPage({ params }: { params: Promise<{ orderId: string }> }) {
   const { orderId } = use(params)
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const { config } = useSiteConfig()
 
   const router = useRouter()
@@ -179,7 +179,6 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
       const result = await orderApi.mockPay(orderId)
       setStatus(result.status)
       refreshCart()
-      toast.success(t("payment.success"))
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err, t))
     } finally {
@@ -258,21 +257,27 @@ export default function PaymentPage({ params }: { params: Promise<{ orderId: str
   }, [status, redirectCount, receipt, router])
 
   if (status === "PAID" || status === "DELIVERED") {
+    const wallet = orderType === "WALLET_RECHARGE"
+    const zh = locale === "zh"
+    const nextLabel = wallet ? (zh ? "查看账户余额" : "View balance")
+      : wantsInvoice ? (zh ? "填写发票申请" : "Request invoice") : (zh ? "打开我的订单" : "Open my order")
+    const title = mockPayment ? (zh ? "模拟付款已确认" : "Test payment confirmed")
+      : wallet ? (zh ? "账户充值成功" : "Wallet top-up complete") : (zh ? "商品付款成功" : "Payment received")
+    const destination = wallet ? (zh ? "账户余额" : "your balance") : wantsInvoice ? (zh ? "发票申请" : "the invoice request") : (zh ? "原订单" : "your order")
     return (
-      <div className="mx-auto flex max-w-md flex-col items-center py-16">
-        <div className="mb-4 rounded-full bg-emerald-100 p-4 dark:bg-emerald-900/30">
-          <CheckCircle2 className="h-12 w-12 text-emerald-600 dark:text-emerald-400" />
+      <div className="mx-auto my-8 flex max-w-md flex-col items-center rounded-2xl border border-border bg-card px-6 py-10 text-center sm:my-16">
+        <div className="mb-4 rounded-full bg-emerald-100 p-3 dark:bg-emerald-900/30">
+          <CheckCircle2 aria-hidden="true" className="size-8 text-emerald-700 dark:text-emerald-400" />
         </div>
-        <h1 className="mb-2 text-xl font-bold text-foreground">{orderType === "WALLET_RECHARGE" ? "账户充值成功" : "商品付款成功"}</h1>
-        <p className="mb-4 text-sm text-muted-foreground">
-          {t("payment.successDesc").replace("{seconds}", String(redirectCount))}
+        <h1 className="mb-2 text-2xl font-bold tracking-tight text-foreground">{title}</h1>
+        <p className="mb-6 text-sm text-muted-foreground">
+          {zh ? `${redirectCount} 秒后自动打开${destination}。` : `Opening ${destination} in ${redirectCount}s.`}
         </p>
-        <p className="mb-6 text-xs text-muted-foreground/70">{t("payment.successRedirectHint")}</p>
         <Link
           href={receipt}
-          className="inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
         >
-          {orderType === "WALLET_RECHARGE" ? "查看账户余额" : wantsInvoice ? "填写发票申请" : t("payment.goQuery")}
+          {nextLabel}<ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>
     )

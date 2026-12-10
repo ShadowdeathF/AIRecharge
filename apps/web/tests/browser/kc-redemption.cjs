@@ -9,6 +9,52 @@ const orderId = '00000000-0000-4000-8000-000000000002'
 const code = 'KC-' + 'A'.repeat(26)
 const receipt = 'B'.repeat(43)
 
+test('the redemption center locates a purchased code and opens its receipt without exposing the code in the URL', async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROME_PATH})
+  try {
+    const page = await browser.newPage()
+    const requests = []
+    await page.route('**/api/**', async route => {
+      const req = route.request(), path = new URL(req.url()).pathname.slice(4)
+      let data = {}
+      if (path === '/cart') data = {items:[],total_amount:0,item_count:0}
+      if (path === '/user/kc/lookup' || path === '/user/kc/orders/'+orderId+'/result') {
+        assert.equal(req.method(),'POST')
+        assert.deepEqual(req.postDataJSON(),{code})
+        requests.push(path)
+        data = path.endsWith('/lookup') ? {orderId,title:'Fixture subscription',spec:'One month'} : {status:'awaiting_authorization'}
+      }
+      await route.fulfill({json:{code:0,data}})
+    })
+    await page.goto(new URL('/redeem',base).href)
+    await page.getByRole('link',{name:'登录下单账号'}).waitFor()
+    assert.equal(await page.getByRole('link',{name:'游客购买或找不到卡密？从订单找回'}).getAttribute('href'),'/order/query')
+    await page.evaluate(()=>{
+      sessionStorage.setItem('auth_token','fixture-token')
+      sessionStorage.setItem('userProfile',JSON.stringify({id:'buyer',role:'USER',username:'buyer'}))
+    })
+    await page.reload()
+    const input = page.getByLabel('输入兑换码')
+    await input.fill('invalid')
+    await page.getByRole('button',{name:'识别兑换码'}).click()
+    await page.getByText('请输入完整的 KC 兑换码，包含开头的 KC-。').waitFor()
+    assert.deepEqual(requests,[])
+    await input.fill(code.toLowerCase())
+    await page.getByRole('button',{name:'识别兑换码'}).click()
+    await page.getByRole('heading',{name:'Fixture subscription'}).waitFor()
+    await page.locator('[data-kc-status="awaiting_authorization"]').waitFor()
+    const located = new URL(page.url())
+    assert.equal(located.pathname,'/redeem')
+    assert.deepEqual([...located.searchParams.entries()],[['order',orderId]])
+    assert.ok(requests.includes('/user/kc/lookup') && requests.includes('/user/kc/orders/'+orderId+'/result'))
+    assert.equal(await page.getByRole('link',{name:'打开原订单'}).getAttribute('href'),'/order/query?orderId='+orderId)
+    await page.getByRole('button',{name:'使用其他兑换码'}).click()
+    await input.waitFor()
+    assert.equal(await input.inputValue(),'')
+    assert.equal(new URL(page.url()).search,'')
+  } finally { await browser.close() }
+})
+
 test('delivered codes show the authorized customer the current state and next action', async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
   try {
@@ -81,7 +127,7 @@ test('delivered codes show the authorized customer the current state and next ac
           await dialog.getByRole('button',{name:'关闭授权窗口'}).click()
           await dialog.waitFor({state:'detached'})
         }
-        assert.equal(await page.getByText('权益已到账',{exact:true}).count(),0)
+        assert.equal(await page.getByText('履约方已确认',{exact:true}).count(),0)
         transientError = true
         const refresh = page.getByRole('button',{name:'刷新进度',exact:true})
         await refresh.click()
@@ -98,7 +144,8 @@ test('delivered codes show the authorized customer the current state and next ac
         await page.getByText('兑换失败',{exact:true}).waitFor()
         status = 'fulfilled'
         await page.reload()
-        await page.getByText('权益已到账',{exact:true}).waitFor()
+        await page.getByText('履约方已确认',{exact:true}).waitFor()
+        assert.equal(await page.locator('[data-kc-status="fulfilled"] time').count(),0)
         assert.deepEqual(actions.filter(a=>a!=='result'),identity === 'buyer' ? ['redeem','authorization','authorization'] : ['redeem','authorization'])
       }
       await context.close()
@@ -124,14 +171,18 @@ test('an embedded provider finishes inside the originating order and KC supplies
       sessionStorage.setItem('auth_token','fixture-token')
       sessionStorage.setItem('userProfile',JSON.stringify({id:'buyer',role:'USER',username:'buyer'}))
     })
-    let state = 'awaiting_authorization', ready = true
+    let state = 'awaiting_authorization', ready = true, failStatusRead = false
+    const finishedAt = '2026-12-10T08:07:06Z'
     await context.route('**/api/**', async route => {
       const req = route.request(), path = new URL(req.url()).pathname.slice(4)
       let data = {}
       if (path === '/orders/query') data = [{id:orderId,status:'DELIVERED',order_type:'CART',actual_amount:1}]
       if (path === '/orders/deliver') data = [{order_id:orderId,status:'DELIVERED',groups:[{product_title:'Subscription',card_keys:[code]}]}]
       if (path === '/cart') data = {items:[],total_amount:0,item_count:0}
-      if (path.endsWith('/result')) data = {status:state}
+      if (path.endsWith('/result')) {
+        if (failStatusRead) return route.fulfill({status:503,json:{code:503,message:'Test connection interrupted'}})
+        data = state === 'fulfilled' ? {status:state,fulfillmentMode:'test',finishedAt} : {status:state}
+      }
       if (path.endsWith('/authorization')) data = {authorizationUrl:provider+'/authorize#'+'T'.repeat(43)}
       await route.fulfill({json:{code:0,data}})
     })
@@ -140,6 +191,12 @@ test('an embedded provider finishes inside the originating order and KC supplies
       (ready?'send("kc-authorization-ready");':'')+'document.getElementById("finish").onclick=()=>send("kc-authorization-finished");</script>'}))
     const orderUrl = storefront+'/order/query?orderId='+orderId
     await page.goto(orderUrl)
+    const tracker = page.getByRole('list',{name:'充值步骤'})
+    await tracker.locator('[aria-current="step"]').getByText('确认账号').waitFor()
+    const otherOrders = page.getByRole('button',{name:'查其他订单'})
+    await otherOrders.click()
+    await page.getByRole('textbox',{name:'请输入订单号 / 邮箱'}).waitFor()
+    await otherOrders.click()
     const dialog = page.getByRole('dialog',{name:'授权充值账号'})
     await page.getByRole('button',{name:'授权充值账号',exact:true}).click()
     await dialog.getByRole('link',{name:'单独打开授权页'}).waitFor({state:'hidden'})
@@ -167,6 +224,20 @@ test('an embedded provider finishes inside the originating order and KC supplies
     await page.keyboard.press('Escape')
     await dialog.waitFor({state:'detached'})
     assert.equal(page.url(),orderUrl)
+    state = 'pending'
+    await page.reload()
+    await page.locator('[data-kc-status="pending"]').waitFor()
+    await tracker.locator('[aria-current="step"]').getByText('充值结果').waitFor()
+    failStatusRead = true
+    await page.getByRole('button',{name:'刷新进度'}).click()
+    await page.getByRole('alert').filter({hasText:'暂时无法确认兑换状态'}).waitFor()
+    assert.equal(await page.locator('[data-kc-status="pending"]').count(),1)
+    failStatusRead = false
+    state = 'fulfilled'
+    await page.getByText('测试履约已完成',{exact:true}).waitFor({timeout:16000})
+    assert.equal(await page.locator('[data-kc-status="fulfilled"] time').getAttribute('datetime'),finishedAt)
+    assert.equal(await page.getByText('履约方已确认',{exact:true}).count(),0)
+    assert.equal(await tracker.locator('[aria-current="step"]').count(),0)
     await context.close()
   } finally { await browser.close() }
 })

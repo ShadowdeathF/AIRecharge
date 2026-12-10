@@ -9,6 +9,7 @@ import com.airecharge.exception.BusinessException;
 import com.airecharge.repository.CardKeyRepository;
 import com.airecharge.repository.OrderRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -25,6 +26,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
@@ -32,12 +34,13 @@ import static org.mockito.Mockito.*;
 
 class KcBoundaryTests {
     @Test void clientSignsExactRawBodyAndKeepsOneUnitIdentity(@TempDir Path dir) throws Exception {
-        var mapper=new ObjectMapper();
+        var mapper=new ObjectMapper().setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
         var keys=KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         Path file=dir.resolve("signer.pem");
         Files.writeString(file,"-----BEGIN PRIVATE KEY-----\n"+Base64.getEncoder().encodeToString(keys.getPrivate().getEncoded())+"\n-----END PRIVATE KEY-----\n");
         UUID unit=UUID.randomUUID();
         AtomicInteger verified=new AtomicInteger();
+        var receipt = new AtomicReference<Map<String,Object>>(Map.of("clientOrder",unit.toString(),"status","pending"));
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/v1/",x->{
             try {
@@ -51,7 +54,7 @@ class KcBoundaryTests {
                 if (!sig.verify(Base64.getUrlDecoder().decode(headers.getFirst("X-KC-Signature")))) throw new GeneralSecurityException();
                 if (!route.endsWith("validate") && !unit.toString().equals(mapper.readTree(body).path("clientOrder").asText())) throw new GeneralSecurityException();
                 verified.incrementAndGet();
-                var response=route.endsWith("/validate")?Map.of("plan","plus"):Map.of("clientOrder",unit.toString(),"status","pending");
+                var response=route.endsWith("/validate")?Map.of("plan","plus"):receipt.get();
                 byte[] bytes=mapper.writeValueAsBytes(response); x.sendResponseHeaders(200,bytes.length);x.getResponseBody().write(bytes);
             } catch(Exception e) {x.sendResponseHeaders(400,-1);} finally {x.close();}
         });
@@ -61,6 +64,24 @@ class KcBoundaryTests {
             assertEquals("pending",client.redeem("KC-"+"A".repeat(26),unit));
             assertEquals("pending",client.result(unit));
             assertEquals(3,verified.get());
+
+            String time = "2026-12-10T03:00:00.000Z";
+            receipt.set(Map.of("clientOrder",unit.toString(),"status","fulfilled","finishedAt",time,
+                    "fulfillmentMode","test","privateEvidence","should not leave the server"));
+            var expected = Map.of("status","fulfilled","finishedAt",time,"fulfillmentMode","test");
+            assertEquals(mapper.valueToTree(expected),mapper.valueToTree(client.receipt(unit)));
+            for (var other : List.of("pending","failed","authorization_expired")) {
+                receipt.set(Map.of("clientOrder",unit.toString(),"status",other,"finishedAt",time,"fulfillmentMode","test"));
+                assertEquals(mapper.valueToTree(Map.of("status",other)), mapper.valueToTree(client.receipt(unit)));
+            }
+            receipt.set(Map.of("clientOrder",unit.toString(),"status","fulfilled"));
+            assertEquals(mapper.valueToTree(Map.of("status","fulfilled")),mapper.valueToTree(client.receipt(unit)));
+            for (var invalid : List.of("2026-12-32T00:00:00Z","2026-12-10T08:00:00+08:00","unknown",42)) {
+                receipt.set(Map.of("clientOrder",unit.toString(),"status","fulfilled","finishedAt",invalid,"fulfillmentMode","live"));
+                assertEquals(mapper.valueToTree(Map.of("status","fulfilled")),mapper.valueToTree(client.receipt(unit)));
+            }
+            receipt.set(Map.of("clientOrder",UUID.randomUUID().toString(),"status","fulfilled","finishedAt",time));
+            assertThrows(BusinessException.class,()->client.receipt(unit));
         } finally {server.stop(0);}
     }
 
@@ -139,8 +160,9 @@ class KcBoundaryTests {
             assertThrows(BusinessException.class,()->controller.result(orderId,input));
             request.removeHeader("X-Session-Token");
             request.addHeader("X-Session-Token","local-visitor");
-            when(client.result(key.getId())).thenReturn("pending");
-            controller.result(orderId,input);
+            var current = new KcClient.RedemptionResult("pending",null,null);
+            when(client.receipt(key.getId())).thenReturn(current);
+            assertEquals(current,controller.result(orderId,input).getData());
             request.addHeader("X-Order-Receipt","wrong-receipt");
             assertThrows(BusinessException.class,()->controller.result(orderId,input));
             request.removeHeader("X-Order-Receipt");

@@ -74,7 +74,7 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
     ? (zh ? "付款后在「我的订单」确认测试账号并查看模拟充值进度。" : "After payment, authorize a test account and track the simulation in your orders.")
     : (zh ? "登录购买后可在原订单查看账号授权和充值进度。" : "Sign in to buy, then follow authorization and recharge progress from your order."))
     : isManual ? (zh ? "付款后，商家将按商品说明处理。请在原订单查看交付进度。" : "After payment, the merchant processes your order. Check its delivery status in your order.")
-    : (zh ? "付款后在原订单领取卡密，按商品说明兑换。购买多份可分别领取。" : "Collect your codes from the paid order, then follow the product’s redemption instructions.")
+    : (zh ? "每份商品发放一张卡密。付款后打开原订单领取；支持 KC 兑换的卡可直接在订单里确认账号、查看进度。" : "Each unit includes one code. Open your paid order to collect it. For KC codes, confirm the account and track redemption in that order.")
   const DeliveryIcon = isRecharge ? UserRound : isManual ? PackageCheck : KeyRound
   const deliveryStatus = unavailable
     ? (zh ? availability?.reason || "此规格暂未开放下单。" : "This option is currently unavailable.")
@@ -130,7 +130,6 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
       const attempt = await checkoutAttempt("create", purchase, selectedPayment)
       const result = await orderApi.create({...purchase, idempotency_key:attempt.key})
       attempt.complete()
-      toast.success(t("checkout.processingOrder"))
       router.push(`/pay/${result.payment.order_id}?method=${encodeURIComponent(selectedPayment)}`)
     } catch (err: unknown) {
       window.dispatchEvent(new Event("checkout-receipt-change"))
@@ -190,7 +189,7 @@ export function ProductActions({ product: initialProduct, channels }: ProductAct
         <CheckoutRecovery/>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-xl font-semibold tracking-tight">{zh ? "购买配置" : "Configure your purchase"}</h2>
+            <h2 className="text-xl font-semibold tracking-tight">{zh ? "确认购买" : "Review purchase"}</h2>
             {selectedSpec && <p className="mt-1 text-sm text-muted-foreground">{selectedSpec.name}</p>}
           </div>
           <p className="text-right">

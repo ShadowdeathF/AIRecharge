@@ -81,7 +81,6 @@ export default function CheckoutPage() {
       const result = await orderApi.createFromCart({...purchase, idempotency_key:attempt.key})
       attempt.complete()
       await refreshCart()
-      toast.success(t("checkout.processingOrder"))
       router.push(`/pay/${result.payment.order_id}?method=${encodeURIComponent(selectedPayment)}`)
     } catch (err: unknown) {
       window.dispatchEvent(new Event("checkout-receipt-change"))

@@ -15,6 +15,13 @@ const labels = {
 }
 type Status = keyof typeof labels
 
+async function redemptionStatus(orderId: string, code: string, action: "result" | "redeem") {
+  const data = await request<{ status: Status }>(`/user/kc/orders/${encodeURIComponent(orderId)}/${action}`,
+    { method: "POST", body: JSON.stringify({ code }), cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" })
+  if (typeof data?.status !== "string" || !Object.hasOwn(labels, data.status)) throw new Error("Invalid redemption status")
+  return data.status
+}
+
 export function KcRedemption({ orderId, code }: { orderId: string; code: string }) {
   const { locale } = useLocale()
   const zh = locale === "zh"
@@ -27,9 +34,8 @@ export function KcRedemption({ orderId, code }: { orderId: string; code: string 
     let active = true
     async function refresh() {
       try {
-        const data = await request<{ status: Status }>(`/user/kc/orders/${encodeURIComponent(orderId)}/result`,
-          { method: "POST", body: JSON.stringify({ code }), cache: "no-store", redirect: "error" })
-        if (active && typeof data.status === "string" && Object.hasOwn(labels, data.status)) setStatus(data.status)
+        const next = await redemptionStatus(orderId, code, "result")
+        if (active) setStatus(next)
       } catch { /* The customer can retry using the status button. */ }
     }
     // A hosted partner returns to the order via browser history. Also handle the back-forward cache.
@@ -45,6 +51,13 @@ export function KcRedemption({ orderId, code }: { orderId: string; code: string 
     setBusy(true)
     setAuthorizationError("")
     try {
+      if (status === null) {
+        let next = await redemptionStatus(orderId, code, "result")
+        if (next === "not_started") next = await redemptionStatus(orderId, code, "redeem")
+        setStatus(next)
+        setUncertain(false)
+        if (!["awaiting_authorization", "authorization_expired", "authorization_rejected"].includes(next)) return
+      }
       const data = await request<{ authorizationUrl: string }>(`/user/kc/orders/${encodeURIComponent(orderId)}/authorization`,
         { method: "POST", body: JSON.stringify({ code }), cache: "no-store", redirect: "error" })
       const url = new URL(data.authorizationUrl)
@@ -60,14 +73,8 @@ export function KcRedemption({ orderId, code }: { orderId: string; code: string 
     if (busy) return
     setBusy(true)
     try {
-      const data = await request<{ status: Status }>(
-        `/user/kc/orders/${encodeURIComponent(orderId)}/${action}`,
-        { method: "POST", body: JSON.stringify({ code }), cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" },
-      )
-      if (typeof data?.status !== "string" || !Object.prototype.hasOwnProperty.call(labels, data.status)) {
-        throw new Error("Invalid redemption status")
-      }
-      setStatus(data.status)
+      setAuthorizationError("")
+      setStatus(await redemptionStatus(orderId, code, action))
       setUncertain(false)
     } catch {
       setStatus(null)
@@ -89,10 +96,11 @@ export function KcRedemption({ orderId, code }: { orderId: string; code: string 
           {zh ? "申请兑换" : "Request redemption"}
         </button>
       )}
-      {(status === "awaiting_authorization" || status === "authorization_expired" || status === "authorization_rejected") && (
+      {((status === null && !uncertain) || status === "awaiting_authorization" || status === "authorization_expired" || status === "authorization_rejected") && (
         <button type="button" disabled={busy} onClick={authorize}
           className="rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground disabled:opacity-50">
-          {status === "awaiting_authorization" ? (zh ? "授权充值账号" : "Authorize account") : (zh ? "重新授权充值账号" : "Authorize account again")}
+          {status === null ? (zh ? "兑换并授权账号" : "Redeem and authorize") :
+            status === "awaiting_authorization" ? (zh ? "授权充值账号" : "Authorize account") : (zh ? "重新授权充值账号" : "Authorize account again")}
         </button>
       )}
       {authorizationError && <span role="alert" className="text-destructive">{authorizationError}</span>}
